@@ -217,7 +217,7 @@ test('the rules hook injects rules.md into the session, and nothing when the rul
   const { dir, env } = configDir()
   const injected = rulesHook(dir, env)
   assert.equal(injected.hookEventName, 'SessionStart')
-  assert.match(injected.additionalContext, /^## Working rules \(claude-starter\)/)
+  assert.match(injected.additionalContext, /^## Working rules \(agent-groundwork\)/)
   run('setup.mjs', ['apply', '--rules', 'off', '--data', env.CLAUDE_PLUGIN_DATA], dir, env)
   assert.equal(rulesHook(dir, env), null)
   run('setup.mjs', ['apply', '--rules', 'on', '--data', env.CLAUDE_PLUGIN_DATA], dir, env)
@@ -531,6 +531,111 @@ test('the review gate stays silent when off, or outside a git repository', () =>
   assert.equal(result.status, 0)
 })
 
+// Codex host: no transcript; SubagentStart's `mark` says a reviewer ran. State lives under --data.
+function codexGate() {
+  const root = mkdtempSync(join(tmpdir(), 'starter-codex-gate-'))
+  const repo = join(root, 'repo')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  mkdirSync(join(repo, 'docs'))
+  mkdirSync(join(repo, 'test'))
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'config', 'user.email', 't@t')
+  git(repo, 'config', 'user.name', 't')
+  writeFileSync(join(repo, 'src', 'a.js'), 'a\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'init')
+  const data = join(root, 'data')
+  // Unset CLAUDE_PLUGIN_DATA: --data alone must decide where the state goes.
+  const env = { ...process.env, CLAUDE_PLUGIN_DATA: '', CLAUDE_STARTER_REVIEW_GATE: '' }
+  const hook = (event, extra = {}) => {
+    const input = JSON.stringify({ session_id: 'c1', cwd: repo, ...extra })
+    const result = spawnSync(process.execPath, [join(scripts, 'review-gate.mjs'), event, '--host', 'codex', '--data', data], { cwd: repo, input, encoding: 'utf8', env })
+    return result.stdout.trim() ? JSON.parse(result.stdout) : null
+  }
+  const write = (file, n) => writeFileSync(join(repo, file), 'x\n'.repeat(n))
+  return { root, repo, data, hook, write }
+}
+
+test('multi-harness/RC03 the codex gate counts a reviewer subagent as a review and reads no transcript', () => {
+  // 1 file: 50 lines pass, 51 block.
+  let g = codexGate()
+  g.hook('start')
+  g.write('src/b.js', 50)
+  assert.equal(g.hook('stop'), null)
+  g = codexGate()
+  g.hook('start')
+  g.write('src/b.js', 51)
+  assert.equal(g.hook('stop').decision, 'block')
+  // 2 files: 14 lines pass, 15 block.
+  g = codexGate()
+  g.hook('start')
+  g.write('src/b.js', 7)
+  g.write('src/c.js', 7)
+  assert.equal(g.hook('stop'), null)
+  g = codexGate()
+  g.hook('start')
+  g.write('src/b.js', 8)
+  g.write('src/c.js', 7)
+  const blocked = g.hook('stop')
+  assert.equal(blocked.decision, 'block')
+  assert.match(blocked.reason, /`reviewer` subagent/)
+  assert.doesNotMatch(blocked.reason, /code-review|Skill tool/)
+  // docs and tests are not counted.
+  g = codexGate()
+  g.hook('start')
+  g.write('src/b.js', 8)
+  g.write('src/c.js', 7)
+  g.write('docs/x.md', 100)
+  g.write('test/x.test.js', 100)
+  assert.equal(g.hook('stop').decision, 'block')
+  // A reviewer mark: 3 files, 60 lines pass; the stop after it clears the mark and moves the base.
+  const big = gate => {
+    gate.write('src/b.js', 20)
+    gate.write('src/c.js', 20)
+    gate.write('src/d.js', 20)
+  }
+  g = codexGate()
+  g.hook('start')
+  big(g)
+  assert.equal(g.hook('mark', { agent_type: 'reviewer' }), null)
+  assert.equal(g.hook('stop'), null)
+  g.write('src/e.js', 60)
+  assert.equal(g.hook('stop').decision, 'block', 'reviewed is cleared by the stop: 60 more lines ask again')
+  // stop_hook_active: nothing, and the base moves.
+  g = codexGate()
+  g.hook('start')
+  big(g)
+  assert.equal(g.hook('stop', { stop_hook_active: true }), null)
+  assert.equal(g.hook('stop'), null)
+  // Marks that are not the reviewer change nothing.
+  for (const agent_type of ['worker', 'writer', 'subreviewer', 'reviewer2', undefined]) {
+    g = codexGate()
+    g.hook('start')
+    big(g)
+    g.hook('mark', { agent_type })
+    assert.equal(g.hook('stop').decision, 'block', `agent_type ${agent_type}`)
+  }
+  // A namespaced reviewer counts.
+  g = codexGate()
+  g.hook('start')
+  big(g)
+  g.hook('mark', { agent_type: 'starter:reviewer' })
+  assert.equal(g.hook('stop'), null)
+  // mark creates the state when start never ran, and stop still works from it.
+  g = codexGate()
+  g.hook('mark', { agent_type: 'reviewer' })
+  const state = JSON.parse(readFileSync(join(g.data, 'review-gate', 'c1.json'), 'utf8'))
+  assert.equal(state.reviewed, true)
+  assert.equal(g.hook('stop'), null)
+  assert.ok(!JSON.parse(readFileSync(join(g.data, 'review-gate', 'c1.json'), 'utf8')).reviewed)
+  // Off (--data flag file) silences the codex gate.
+  g = codexGate()
+  g.hook('start')
+  big(g)
+  run('review-gate.mjs', ['off', '--data', g.data], g.repo)
+  assert.equal(g.hook('stop'), null)
+})
+
 test('setup shows and switches the review gate', () => {
   const { dir, env } = configDir()
   const state = () => JSON.parse(run('setup.mjs', ['check', '--data', env.CLAUDE_PLUGIN_DATA], dir, env).out).reviewGate
@@ -598,7 +703,7 @@ const projectLine = (cwd, env) => {
   assert.equal(result.status, 0)
   assert.equal(result.stderr, '')
   const message = result.stdout.trim() ? JSON.parse(result.stdout).systemMessage : ''
-  return message.replace(/^claude-starter: /, '').replace(/\.$/, '').split('. ').find(note => note.startsWith('this project')) ?? ''
+  return message.replace(/^agent-groundwork: /, '').replace(/\.$/, '').split('. ').find(note => note.startsWith('this project')) ?? ''
 }
 
 const skillCall = (cwd, env, skill) => hookCall(env, { hook_event_name: 'PostToolUse', tool_name: 'Skill', cwd, tool_input: { skill } })

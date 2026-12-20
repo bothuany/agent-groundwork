@@ -6,6 +6,10 @@
 //                                                wasn't called since, ask Claude once to run it before stopping
 //   node review-gate.mjs on|off --data <dir>     turn the gate on or off (setup passes the plugin data dir)
 //
+// Codex (agent-groundwork's installer wires it): add `--host codex --data <dir>` to start and stop. Codex has no readable
+// transcript, so a review is a SubagentStart hook calling `mark`: a subagent whose agent_type is the reviewer sets
+// `reviewed` in the session's state, and the next stop treats it like a transcript review.
+//
 // The block reason lets Claude answer in one line when the change is not risky (no network, permissions or stored data).
 // Off also with CLAUDE_STARTER_REVIEW_GATE=off in the environment (settings.json "env").
 //
@@ -180,8 +184,12 @@ function headOf(cwd) {
   }
 }
 
+const args = process.argv.slice(2)
+const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+const codex = option('--host') === 'codex'
+
 function dataDir() {
-  return process.env.CLAUDE_PLUGIN_DATA || join(tmpdir(), 'claude-starter')
+  return option('--data') || process.env.CLAUDE_PLUGIN_DATA || join(tmpdir(), 'agent-groundwork')
 }
 
 function sessionFiles(sessionId) {
@@ -226,6 +234,17 @@ function start(input, files = sessionFiles(input.session_id), transcriptLines = 
   save(files.state, { base: snapshot(cwd, files), head: headOf(cwd), transcriptLines })
 }
 
+// SubagentStart (Codex): a reviewer subagent is a review. Anything else changes nothing.
+function mark(input) {
+  if (!REVIEWER_AGENT.test(String(input.agent_type ?? ''))) {
+    return
+  }
+  const files = sessionFiles(input.session_id)
+  mkdirSync(files.dir, { recursive: true })
+  const state = existsSync(files.state) ? JSON.parse(readFileSync(files.state, 'utf8')) : {}
+  save(files.state, { ...state, reviewed: true })
+}
+
 function stop(input) {
   const cwd = input.cwd || process.cwd()
   const files = sessionFiles(input.session_id)
@@ -233,11 +252,17 @@ function stop(input) {
   if (!existsSync(files.state)) {
     // No base (a session the start hook missed, or pruned state): the tree as it is now becomes the base. Falling back
     // to HEAD would count changes that other sessions or the user made before this one as this session's work.
-    start(input, files, scanTranscript(input.transcript_path, 0).lines)
+    start(input, files, codex ? 0 : scanTranscript(input.transcript_path, 0).lines)
     return
   }
   const state = JSON.parse(readFileSync(files.state, 'utf8'))
-  const scan = scanTranscript(input.transcript_path, state.transcriptLines)
+  if (!state.base) {
+    // Only a mark exists (start never ran): the tree as it is now is the base, as above.
+    start(input, files)
+    return
+  }
+  // Codex: no transcript, so any turn may have edited; a reviewer mark is the review.
+  const scan = codex ? { reviewed: state.reviewed === true, edited: true, lines: 0 } : scanTranscript(input.transcript_path, state.transcriptLines)
   const foreign = foreignMove(cwd, state.head)
   if (!scan.reviewed && !scan.edited && !foreign && !input.stop_hook_active) {
     // Nothing since the last check could have changed files: skip the snapshot.
@@ -245,7 +270,7 @@ function stop(input) {
     return
   }
   const now = snapshot(cwd, files)
-  const next = { base: now, head: headOf(cwd), transcriptLines: scan.lines }
+  const next = { base: now, head: headOf(cwd), transcriptLines: scan.lines, ...(codex && { reviewed: false }) }
   // Reviewed, answered the gate already, or the change came from outside the session: this state is the new base.
   if (scan.reviewed || input.stop_hook_active || foreign) {
     save(files.state, next)
@@ -261,10 +286,11 @@ function stop(input) {
   const list = changed.slice(0, 8).map(f => f.path).join(', ') + (changed.length > 8 ? ', ...' : '')
   console.log(JSON.stringify({
     decision: 'block',
-    reason: `claude-starter review gate: since the last review this session changed ${size.files} non-test file(s), ` +
-      `${size.lines} line(s) (${list}). Send the change to the \`reviewer\` subagent, which runs code-review itself, or call the code-review ` +
-      `skill with the Skill tool if that agent isn't available (effort: the one the repository's REVIEW.md gives this ` +
-      `change's risk tier; \`medium\` when there is no REVIEW.md or the tier is unclear). For each ` +
+    reason: `agent-groundwork review gate: since the last review this session changed ${size.files} non-test file(s), ` +
+      `${size.lines} line(s) (${list}). Send the change to the \`reviewer\` subagent` +
+      (codex ? '. For each ' : `, which runs code-review itself, or call the code-review skill with the Skill tool if that agent isn't ` +
+        `available (effort: the one the repository's REVIEW.md gives this change's risk tier; \`medium\` when there is no ` +
+        'REVIEW.md or the tier is unclear). For each ') +
       'finding: reproduce it with a command or a throwaway test, then send the fix to the writer; dismiss it only with evidence (the ' +
       'line you read, or a command you ran and its output); report it as unverified only if checking would take ' +
       'more than a few minutes or needs the user\'s decision. "The task\'s examples pass" and "it was like that ' +
@@ -274,10 +300,9 @@ function stop(input) {
   }))
 }
 
-const [command, ...rest] = process.argv.slice(2)
+const [command] = args
 if (command === 'on' || command === 'off') {
-  const i = rest.indexOf('--data')
-  const dir = i >= 0 ? rest[i + 1] : dataDir()
+  const dir = dataDir()
   mkdirSync(dir, { recursive: true })
   const flag = join(dir, 'review-gate-off')
   if (command === 'off') {
@@ -286,13 +311,13 @@ if (command === 'on' || command === 'off') {
     rmSync(flag, { force: true })
   }
   console.log(`review gate ${command}`)
-} else if (command === 'start' || command === 'stop') {
+} else if (command === 'start' || command === 'stop' || (codex && command === 'mark')) {
   // A hook must never break a session: any error (not a git repo, no git, a bad state file) means "do nothing".
   try {
     if (!gateOff()) {
       const input = readInput()
       if (input.session_id) {
-        command === 'start' ? start(input) : stop(input)
+        command === 'start' ? start(input) : command === 'stop' ? stop(input) : mark(input)
       }
     }
   } catch {

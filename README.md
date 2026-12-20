@@ -1,12 +1,12 @@
-# claude-starter
+# agent-groundwork
 
 A small Claude Code setup. It asks before it assumes, reviews risky changes, and gives a piece of work a named cycle: a plan file, a clean-context build, and reviews that start fresh.
 
-[![version 0.12.0](https://img.shields.io/badge/version-0.12.0-555?style=flat-square)](plugins/starter/.claude-plugin/plugin.json) [![MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)](LICENSE)
+[![version 0.13.0](https://img.shields.io/badge/version-0.13.0-555?style=flat-square)](plugins/starter/.claude-plugin/plugin.json) [![MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)](LICENSE)
 
 ```bash
-claude plugin marketplace add bothuany/claude-starter
-claude plugin install starter@claude-starter
+claude plugin marketplace add bothuany/agent-groundwork
+claude plugin install starter@agent-groundwork
 ```
 
 Works from your next session. Nothing is written to your `CLAUDE.md`. Needs Node.js 18+.
@@ -98,6 +98,32 @@ Two things work in every session, with no cycle started:
 
 The roles start on the `max` profile (reader Sonnet medium, writer Sonnet high, reviewer Opus medium). To spend less, choose `balanced` or `light` in the `profile` row of `/config` (or at install, or with `/plugin configure`); each role's model and effort has its own row there too. A role field set to anything but `profile` wins over the profile. The profiles and the exact rules are in [the details](docs/DETAILS.md#agent-model-and-effort).
 
+## Codex and OpenCode
+
+The same rules, cycle skills and role agents can run in Codex CLI and OpenCode. Neither tool was run for this: every file follows the format the tool documents (Codex 0.179.0, OpenCode 2.6.6), and the list below says what is unconfirmed.
+
+```bash
+git clone https://github.com/bothuany/agent-groundwork && cd agent-groundwork
+node tools/install.mjs codex      # and/or: node tools/install.mjs opencode
+node tools/install.mjs codex --uninstall
+```
+
+The installer writes only to your user folders (`--home <dir>` for another home; `CODEX_HOME` and `XDG_CONFIG_HOME` are honoured, `OPENCODE_CONFIG` is not) and lists everything it wrote in `~/.agent-groundwork/install.json`. It only adds to your own `AGENTS.md`, `hooks.json` and `opencode.json`; uninstall removes exactly what it added. A file it cannot read safely is left alone.
+
+- **Both:** the skills `groundwork-cycle`, `groundwork-grill`, `groundwork-probe-setup`, `groundwork-review-setup` and `groundwork-clean-worktrees` in `~/.agents/skills`, and the `reader`, `writer` and `reviewer` agents. Models are not set (each tool's default is used); the efforts match the `max` profile where the tool has the setting.
+- **Codex:** the rules as a block in `$CODEX_HOME/AGENTS.md` (Codex reads at most 32 KiB of it; the installer warns when the file passes that), agents as TOML in `$CODEX_HOME/agents`, and a review gate: three hooks in `$CODEX_HOME/hooks.json` that ask for a `reviewer` run when the change crosses the usual threshold. Open `/hooks` in Codex once and trust them, or they do not run. To turn the gate off: `node ~/.agent-groundwork/scripts/review-gate.mjs off --data ~/.agent-groundwork/data` (`on` turns it back on).
+- **OpenCode:** the rules through the `instructions` key of `~/.config/opencode/opencode.json` (so OpenCode still reads `~/.claude/CLAUDE.md`), and agents in `~/.config/opencode/agents` (`reader` and `reviewer` may not edit). An `opencode.jsonc`, or a config with comments, is left untouched: the installer prints the line to add.
+
+Missing: `setup`, `monthly-review` and `visual-plan` (they use Claude-only commands and tools), the `/phase` pane, the `profile` settings, the review gate in OpenCode (no Stop hook documented), and the reviewer's `code-review` skill (it reads the diff itself). Codex has no per-agent read-only sandbox, so `reader` and `reviewer` are read-only by instruction only.
+
+Not confirmed, because nothing was run live:
+
+- whether Codex's `agent_type` in the SubagentStart hook equals the agent's `name` (the gate counts a reviewer when it matches `reviewer`, as soon as it starts, as Claude's gate does);
+- whether that hook's `session_id` is the parent session's (if not, the gate asks once per change set even after a review);
+- which shell Codex runs hook commands in on Windows (the commands are `node "<path>" ...` with forward slashes);
+- whether Codex has a question tool outside plan mode (the skills say: ask in your reply and wait);
+- where OpenCode's global config lives on Windows.
+
 ## Turn things off
 
 - **The cycle:** type nothing. It only runs when you start it, and `/starter:cycle off` stops the open one.
@@ -109,4 +135,4 @@ The roles start on the `max` profile (reader Sonnet medium, writer Sonnet high, 
 
 ---
 
-[Details and evidence](docs/DETAILS.md) · [The rules, verbatim](plugins/starter/rules.md) · Tests: `node --test test/scripts.test.mjs` and `claude plugin test plugins/starter` · MIT
+[Details and evidence](docs/DETAILS.md) · [The rules, verbatim](plugins/starter/rules.md) · Tests: `node --test test/scripts.test.mjs`, `node --test test/install.test.mjs` and `claude plugin test plugins/starter` · MIT

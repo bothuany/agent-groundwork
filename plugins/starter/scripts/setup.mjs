@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// User-level setup for claude-starter: the settings and MCP servers a plugin can't ship itself, written only when the
+// User-level setup for agent-groundwork: the settings and MCP servers a plugin can't ship itself, written only when the
 // /starter:setup skill has shown the plan and the user agreed. The rules need no setup: the plugin's SessionStart
 // hook injects them.
 //

@@ -1,4 +1,4 @@
-# claude-starter: the details
+# agent-groundwork: the details
 
 The [README](../README.md) is the short version. This page keeps the numbers, the evidence and the fine print. Not every piece was measured before it shipped: what was, and what was not, is stated below.
 
@@ -50,8 +50,8 @@ Since 0.6, the coordination itself runs in a workflow of Sonnet agents, so the O
 Needs **Node.js 18+** on PATH: the hooks and scripts run with `node`, and Claude Code's native installer doesn't include it. Without Node, the session-start hook shows an error each time.
 
 ```bash
-claude plugin marketplace add bothuany/claude-starter
-claude plugin install starter@claude-starter
+claude plugin marketplace add bothuany/agent-groundwork
+claude plugin install starter@agent-groundwork
 ```
 
 The rules and the review gate work from the next session; nothing is written to your CLAUDE.md. Optionally, run `/starter:setup` in a session. It shows each change and asks before making it:
@@ -208,6 +208,15 @@ Worktrees often hold symlinks, or NTFS junctions on Windows, into the main check
 
 "Merged" means merged into your local default branch (from `origin/HEAD`, then `main`, then `master`), so unpushed merges count. If none is found, it asks instead of guessing.
 
+## Codex and OpenCode
+
+`tools/install.mjs codex|opencode [--uninstall] [--home <dir>]` ports the rules, five skills and the three role agents; the Claude plugin is unchanged. The README has the commands and the list of what is unconfirmed; this is how it is built.
+
+- **One shared root.** `~/.agent-groundwork/` holds `scripts/` (plan-check, worktrees and review-gate, copied as they are: they import only `node:` modules), `rules.md`, `data/` (gate state) and `install.json`, which lists, per host, each file written and each entry added to a user file. The skills sit in `~/.agents/skills/groundwork-<name>/`, which both tools read. Uninstalling one host removes what only that host listed; the root and the skills go with the last host.
+- **Host-neutral text.** One table in the installer rewrites the Claude-specific words in the skills, agents and rules: `${CLAUDE_PLUGIN_ROOT}` becomes the installed root, `$ARGUMENTS` "the text the user gave with the skill", `AskUserQuestion` "your harness's ask-the-user tool if it has one (`question` in OpenCode), otherwise ask in your reply and wait", `/starter:<skill>` "the `groundwork-<skill>` skill", and the `code-review` skill mentions "read the diff and the code it touches". The phase name `code-review` stays (plan files are read by the Claude pane and `plan-check` whichever host wrote them); it is the only place the word survives. The installer stops if any other of those words is left after the table; a test greps every installed text file for them. Installed skills carry `metadata: opencode/autoinvoke: false` (OpenCode hides them from the model) next to the `openai.yaml` Codex reads.
+- **User files survive.** `AGENTS.md` gets one block between `<!-- agent-groundwork:begin -->` and `<!-- agent-groundwork:end -->`, in the file's own line ends, and comes back byte for byte on uninstall; `hooks.json` and `opencode.json` are parsed, our entries added (the ones whose command contains `/.agent-groundwork/scripts/`, or the `rules.md` path in `instructions`) and removed again; a file that exists only because of the install is deleted. Unbalanced markers, JSON that does not parse or a `hooks` that is not an object stop the install before anything is written.
+- **The Codex gate has no transcript.** `review-gate.mjs --host codex --data <dir>` runs the same snapshot and size threshold as Claude's. A SubagentStart hook calls `mark`: a subagent whose `agent_type` matches `(^|:)reviewer$` sets `reviewed` in the session's state, and the next Stop treats it as a review, moves the base and clears it. The block reason names only the `reviewer` agent.
+
 ## What you'll see at session start
 
 At session start the starter adds only its rules to the context. When something needs you, it shows one line that only you see:
@@ -228,7 +237,7 @@ All three are offered by `/starter:setup`, and none is installed without a yes.
 | [**i-have-adhd**](https://github.com/ayghri/i-have-adhd) | A separate third-party plugin (MIT, pinned to v0.4.1) that shapes answers: next action first, numbered steps, no tangents | A SessionStart hook adds its instructions to every session |
 | [**ponytail**](https://github.com/DietrichGebert/ponytail) | A separate third-party plugin (MIT, pinned to v5.3.3), "the laziest senior dev in the room": reuse what the repo has, standard library first, the smallest code that works, never cutting validation, security or tests. Adds `/ponytail-review`, `/ponytail-audit` and a cost band above the prompt | Its instructions load into every session through its own hooks. After each turn it writes a row (cost, tokens, tests) to `~/.config/ponytail/band/` on your machine; nothing leaves unless you set its webhook |
 
-You can install the two third-party plugins directly, too: `claude plugin install i-have-adhd@claude-starter` or `claude plugin install ponytail@claude-starter`. Their claims and numbers are their authors', not measured here.
+You can install the two third-party plugins directly, too: `claude plugin install i-have-adhd@agent-groundwork` or `claude plugin install ponytail@agent-groundwork`. Their claims and numbers are their authors', not measured here.
 
 ## The evidence
 
@@ -417,7 +426,7 @@ Removed in 0.10, with its skill and its workflow. On the small plan, fan-out wit
 ## Uninstall
 
 ```bash
-claude plugin uninstall starter@claude-starter
+claude plugin uninstall starter@agent-groundwork
 ```
 
 Then undo what setup wrote, if you want it gone. If you use `CLAUDE_CONFIG_DIR`, read that folder for `~/.claude` below.
@@ -425,13 +434,14 @@ Then undo what setup wrote, if you want it gone. If you use `CLAUDE_CONFIG_DIR`,
 - If you used a version before 0.8 and never ran setup since, delete the block between `claude-starter:begin` and `claude-starter:end` in `~/.claude/CLAUDE.md`.
 - If an older version of setup set `worktree.baseRef` (before 0.10), remove it from the project's `.claude/settings.local.json` or from `~/.claude/settings.json`.
 - If setup added them, run `claude mcp remove --scope user context7`.
-- If you added them, run `claude plugin uninstall i-have-adhd@claude-starter` and `claude plugin uninstall ponytail@claude-starter`.
+- If you added them, run `claude plugin uninstall i-have-adhd@agent-groundwork` and `claude plugin uninstall ponytail@agent-groundwork`.
 - Delete the `*.starter-backup` files.
 
 ## Tests
 
 ```bash
 node --test test/scripts.test.mjs
+node --test test/install.test.mjs
 claude plugin test plugins/starter
 ```
 
