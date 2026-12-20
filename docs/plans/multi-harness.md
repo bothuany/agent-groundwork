@@ -113,7 +113,7 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
   | codex twice | 1 | 1 | - |
   | opencode twice | - | - | 1 |
   | codex, opencode, uninstall opencode | 1 | 1 | 0; skills and scripts still there |
-- **Test:** multi-harness/RC02 installing twice gives the same files as once; multi-harness/RC02 the second host leaves the first host working, and uninstall takes only its own
+- **Test:** multi-harness/RC02 installing twice gives the same files as once; multi-harness/RC02 the second host leaves the first host working, and uninstall takes only its own; multi-harness/RC02 a failed install of one host leaves no empty record that keeps the shared files alive
 
 ### RC03 Codex review gate counts a reviewer subagent as a review
 - **Priority:** P1

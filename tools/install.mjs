@@ -462,6 +462,17 @@ function uninstallOpencode(p, record, failures) {
   removeDirs(record.dirs)
 }
 
+// The shared root, the skills and install.json: what the last host leaving takes with it.
+function removeShared(p, state) {
+  removeFiles([...state.shared.files, p.state], [])
+  // The gate's state lives in data/; it is ours to delete only when install made that folder.
+  const data = resolve(p.root, 'data')
+  if (state.shared.dirs.some(d => resolve(d) === data)) {
+    rmSync(data, { recursive: true, force: true })
+  }
+  removeDirs(state.shared.dirs)
+}
+
 function main(argv) {
   const [host, ...rest] = argv
   const homeAt = rest.indexOf('--home')
@@ -485,9 +496,7 @@ function main(argv) {
     if (Object.keys(state.hosts).length) {
       writeJson(p.state, state)
     } else {
-      removeFiles([...state.shared.files, p.state], [])
-      rmSync(join(p.root, 'data'), { recursive: true, force: true })
-      removeDirs(state.shared.dirs)
+      removeShared(p, state)
     }
     console.log(`${host}: uninstalled`)
   } else {
@@ -495,8 +504,14 @@ function main(argv) {
       ;(host === 'codex' ? installCodex : installOpencode)(p, state)
     } finally {
       // Whatever was written is recorded, even when a later step fails, so uninstall can undo it.
-      const recorded = [state.shared, ...Object.values(state.hosts)].some(r => r.files.length || r.dirs.length)
-      if (recorded || existsSync(p.state)) {
+      // A host whose install wrote nothing leaves no record; with no host left, the shared files it wrote go too.
+      const mine = state.hosts[host]
+      if (mine && !mine.files.length && !mine.dirs.length && !mine.agentsMd && !mine.hooks && !mine.config && !mine.manual) {
+        delete state.hosts[host]
+      }
+      if (!Object.keys(state.hosts).length) {
+        removeShared(p, state)
+      } else {
         writeJson(p.state, state)
       }
     }

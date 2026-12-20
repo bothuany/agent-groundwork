@@ -547,3 +547,20 @@ test('multi-harness/RC01 a home whose drive or parent does not exist fails fast 
     assert.match(r.stderr, /^error: /)
   }
 })
+
+test('multi-harness/RC02 a failed install of one host leaves no empty record that keeps the shared files alive', () => {
+  const s = sandbox()
+  assert.equal(s.install('opencode').status, 0)
+  writeFileSync(s.codex, 'x')
+  const r = s.install('codex')
+  assert.equal(r.status, 1)
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(s.home, '.agent-groundwork', 'install.json'), 'utf8')).hosts), ['opencode'])
+  assert.equal(s.uninstall('opencode').status, 0)
+  assert.deepEqual(Object.keys(tree(s.home)), ['.codex'])
+  // The same when no host was installed before: the failed install leaves nothing recorded.
+  const t = sandbox()
+  writeFileSync(t.codex, 'x')
+  assert.equal(t.install('codex').status, 1)
+  assert.match(t.uninstall('codex').out, /nothing installed|uninstalled/)
+  assert.deepEqual(Object.keys(tree(t.home)), ['.codex'])
+})
