@@ -1,7 +1,7 @@
 ---
 cycle: multi-harness
 author: rbdikmen@gmail.com
-phase: build
+phase: code-review
 branch: cycle/multi-harness
 ---
 
@@ -180,3 +180,4 @@ repo is touched. The log says "not run live in Codex/OpenCode".
   tests, mark lifecycle, gate boundaries, JSON equality, command format, leftover list, probe start payload);
   3 lead defaults listed under Decisions for the user.
 - plan-review: user approved the plan and rule cards RC01-RC03 (2026-12-21)
+- build: writer, items 1-6, plan-check PASS 6/6 · rules 3/3; install tests 15/15, scripts tests green
