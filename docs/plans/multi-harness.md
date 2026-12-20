@@ -98,7 +98,7 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
   | no hooks.json | install, uninstall | no hooks.json |
   | hooks.json not JSON, or `hooks` not an object | install | file unchanged, error printed, exit 1 |
   | opencode.json with comments | install | file unchanged, line to add printed |
-- **Test:** multi-harness/RC01 AGENTS.md comes back byte for byte, and a file install created is deleted; multi-harness/RC01 hooks.json keeps the user's hooks; one it can't read is never written; multi-harness/RC01 opencode.json gets one instructions entry and comes back equal; comments are left alone; multi-harness/RC01 text the user adds after the block keeps its own line on uninstall; multi-harness/RC01 uninstall removes only the folders install made, and never another tool's empty ones; multi-harness/RC01 an error midway still records what was written, so uninstall restores everything
+- **Test:** multi-harness/RC01 AGENTS.md comes back byte for byte, and a file install created is deleted; multi-harness/RC01 hooks.json keeps the user's hooks; one it can't read is never written; multi-harness/RC01 opencode.json gets one instructions entry and comes back equal; comments are left alone; multi-harness/RC01 text the user adds after the block keeps its own line on uninstall; multi-harness/RC01 uninstall removes only the folders install made, and never another tool's empty ones; multi-harness/RC01 an error midway still records what was written, so uninstall restores everything; multi-harness/RC01 a file of the user's at one of our paths survives install (an error) and uninstall; multi-harness/RC01 a home whose drive or parent does not exist fails fast instead of hanging
 
 ### RC02 Install is idempotent
 - **Priority:** P1

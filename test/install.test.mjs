@@ -492,3 +492,58 @@ test('multi-harness/RC01 an error midway still records what was written, so unin
   assert.equal(readFileSync(s.hooksJson, 'utf8'), hooks)
   assert.deepEqual(Object.keys(tree(s.home)).sort(), ['.codex/', '.codex/AGENTS.md', '.codex/hooks.json'])
 })
+
+// ---- review round 2 ---------------------------------------------------------------------------------------------------
+
+test('multi-harness/RC01 a file of the user\'s at one of our paths survives install (an error) and uninstall', () => {
+  const targets = {
+    codex: [['.codex', 'agents', 'reader.toml'], ['.agents', 'skills', 'groundwork-cycle', 'SKILL.md'], ['.agent-groundwork', 'rules.md'], ['.agent-groundwork', 'scripts', 'plan-check.mjs']],
+    opencode: [['.config', 'opencode', 'agents', 'writer.md'], ['.agents', 'skills', 'groundwork-grill', 'agents', 'openai.yaml']],
+  }
+  for (const [host, list] of Object.entries(targets)) {
+    for (const parts of list) {
+      const s = sandbox()
+      const mine = join(s.home, ...parts)
+      s.put(mine, 'mine')
+      chmodSync(mine, 0o444)
+      const before = tree(s.home)
+      const r = s.install(host)
+      assert.equal(r.status, 1, parts.join('/'))
+      assert.equal(r.err.trim().split('\n').length, 1, r.err)
+      assert.ok(r.err.includes(parts[parts.length - 1]), r.err)
+      assert.deepEqual(tree(s.home), before, `${parts.join('/')}: nothing is written`)
+      assert.match(s.uninstall(host).out, /nothing installed/)
+      assert.equal(readFileSync(mine, 'utf8'), 'mine')
+    }
+  }
+  // Our own files, from an earlier install, are not the user's: reinstalling over them works, for both hosts.
+  const s = sandbox()
+  for (const host of ['codex', 'opencode', 'codex', 'opencode']) {
+    assert.equal(s.install(host).status, 0, host)
+  }
+  assert.equal(s.uninstall('codex').status, 0)
+  assert.equal(s.uninstall('opencode').status, 0)
+  assert.deepEqual(tree(s.home), {})
+})
+
+test('multi-harness/RC01 a home whose drive or parent does not exist fails fast instead of hanging', () => {
+  const s = sandbox()
+  let home
+  if (process.platform === 'win32') {
+    const letter = [...'ZYXWVUTSRQPONMLKJIHGFED'].find(l => !existsSync(`${l}:\\`))
+    assert.ok(letter, 'an unused drive letter')
+    home = `${letter}:\\nodrive\\h`
+  } else {
+    writeFileSync(join(s.home, 'afile'), '')
+    home = join(s.home, 'afile', 'h')
+  }
+  const env = { ...process.env }
+  delete env.CODEX_HOME
+  delete env.XDG_CONFIG_HOME
+  for (const host of ['codex', 'opencode']) {
+    const r = spawnSync(process.execPath, [installer, host, '--home', home], { encoding: 'utf8', env, timeout: 20000 })
+    assert.equal(r.error, undefined, 'finished before the timeout')
+    assert.equal(r.status, 1, host)
+    assert.match(r.stderr, /^error: /)
+  }
+})

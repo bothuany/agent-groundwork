@@ -7,7 +7,7 @@
 // ~/.agent-groundwork/install.json, so --uninstall removes exactly those. Files that are the user's (AGENTS.md,
 // hooks.json, opencode.json) only gain a block, hook entries or one `instructions` entry; one that can't be read safely
 // is never written. CODEX_HOME and XDG_CONFIG_HOME are honoured; OPENCODE_CONFIG is not.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -179,8 +179,12 @@ function checkHooks(data, path) {
 // Every directory install itself creates is recorded one by one (the missing ancestors too), and only those are removed.
 function makeDir(dir, made) {
   const missing = []
+  // Up to the root: a root that does not exist (an unused drive) ends the walk, and mkdirSync below throws.
   for (let d = dir; !lstatSync(d, { throwIfNoEntry: false }); d = dirname(d)) {
     missing.push(d)
+    if (dirname(d) === d) {
+      break
+    }
   }
   mkdirSync(dir, { recursive: true })
   for (const d of missing) {
@@ -190,14 +194,35 @@ function makeDir(dir, made) {
   }
 }
 
-// The file is recorded before it is written, so a write that fails halfway is still undone by uninstall.
+// A path is recorded only after its write succeeded; a file this call began and could not finish is removed again.
+// (Preflight has already refused any path that exists and is not ours, so the file here is new or ours.)
 function write(path, content, made, files) {
   makeDir(dirname(path), made)
-  if (!files.includes(path)) {
+  const ours = files.includes(path)
+  try {
+    writeFileSync(path, content)
+  } catch (e) {
+    if (!ours) {
+      rmSync(path, { force: true })
+    }
+    throw e
+  }
+  if (!ours) {
     files.push(path)
   }
-  writeFileSync(path, content)
 }
+
+// Install never overwrites a file of the user's: a target that exists and that no host or the shared root lists as written
+// by us stops the install before anything is written.
+function refuseForeign(state, targets) {
+  const known = new Set([...state.shared.files, ...Object.values(state.hosts).flatMap(h => h.files)].map(f => resolve(f)))
+  const foreign = targets.filter(f => lstatSync(f, { throwIfNoEntry: false }) && !known.has(resolve(f)))
+  if (foreign.length) {
+    throw new Failure(`${foreign[0]} already exists and is not from agent-groundwork${foreign.length > 1 ? ` (and ${foreign.length - 1} more)` : ''}; nothing was written`)
+  }
+}
+
+const sharedTargets = p => [...SCRIPTS.map(n => join(p.root, 'scripts', `${n}.mjs`)), join(p.root, 'rules.md'), ...skillFiles(p.home, p.root).map(([path]) => path)]
 
 // Deepest first, each only if it is a real directory (a link is never followed) and empty: no recursion into other
 // people's folders.
@@ -239,11 +264,7 @@ function installShared(p, state) {
   const { files, dirs } = state.shared
   for (const name of SCRIPTS) {
     const to = join(p.root, 'scripts', `${name}.mjs`)
-    makeDir(dirname(to), dirs)
-    if (!files.includes(to)) {
-      files.push(to)
-    }
-    copyFileSync(join(source, 'scripts', `${name}.mjs`), to)
+    write(to, readFileSync(join(source, 'scripts', `${name}.mjs`)), dirs, files)
   }
   write(join(p.root, 'rules.md'), `${neutral(read(join(source, 'rules.md')), p.root).trim()}\n`, dirs, files)
   makeDir(join(p.root, 'data'), dirs)
@@ -267,6 +288,7 @@ function installCodex(p, state) {
   const hooks = readJson(hooksJson, 'hooks.json')
   checkHooks(hooks.data, hooksJson)
 
+  refuseForeign(state, [...sharedTargets(p), ...AGENTS.map(n => join(p.codex, 'agents', `${n}.toml`))])
   state.hosts.codex = record
   installShared(p, state)
   for (const name of AGENTS) {
@@ -334,6 +356,7 @@ function installOpencode(p, state) {
     config = { exists: false, data: { $schema: 'https://opencode.ai/config.json' } }
   }
 
+  refuseForeign(state, [...sharedTargets(p), ...AGENTS.map(n => join(p.opencode, 'agents', `${n}.md`))])
   state.hosts.opencode = record
   installShared(p, state)
   for (const name of AGENTS) {
@@ -472,7 +495,8 @@ function main(argv) {
       ;(host === 'codex' ? installCodex : installOpencode)(p, state)
     } finally {
       // Whatever was written is recorded, even when a later step fails, so uninstall can undo it.
-      if (existsSync(p.root)) {
+      const recorded = [state.shared, ...Object.values(state.hosts)].some(r => r.files.length || r.dirs.length)
+      if (recorded || existsSync(p.state)) {
         writeJson(p.state, state)
       }
     }
