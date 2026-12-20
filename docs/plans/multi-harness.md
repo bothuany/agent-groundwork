@@ -1,9 +1,8 @@
 ---
 cycle: multi-harness
 author: rbdikmen@gmail.com
-phase: plan-review
+phase: build
 branch: cycle/multi-harness
-waiting: user
 ---
 
 # agent-groundwork in Codex CLI and OpenCode
@@ -180,3 +179,4 @@ repo is touched. The log says "not run live in Codex/OpenCode".
 - plan-review: 14 findings, all settled in the plan (shared host-neutral skills and root, checks fail on zero
   tests, mark lifecycle, gate boundaries, JSON equality, command format, leftover list, probe start payload);
   3 lead defaults listed under Decisions for the user.
+- plan-review: user approved the plan and rule cards RC01-RC03 (2026-12-21)
