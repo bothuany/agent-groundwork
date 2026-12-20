@@ -20,6 +20,7 @@ const BEGIN = '<!-- agent-groundwork:begin -->'
 const END = '<!-- agent-groundwork:end -->'
 const HOOK_MARK = '/.agent-groundwork/scripts/'
 const AGENTS_MD_CAP = 32 * 1024
+// `code-review` is allowed only as the phase name (`**code-review**` heading, the phase list), never as the skill.
 const NOT_PORTED = /AskUserQuestion|CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|\/starter:|\$ARGUMENTS|code-review|\/phase|subagent_type/
 
 class Failure extends Error {}
@@ -38,12 +39,11 @@ const TABLE = [
   [/The pane and the writer read it by these rules\./, 'The writer reads it by these rules.'],
   [/Neither the pane nor `plan-check\.mjs` reads it\./, '`plan-check.mjs` does not read it.'],
   [/ The `visual-plan` skill can render it as a page; the file stays the source of truth\./, ''],
-  // The code-review skill is Claude's: the reviewer reads the diff itself, and the phase is called `review`.
+  // The code-review skill is Claude's: the reviewer reads the diff itself. The phase name `code-review` stays: plan files
+  // are read by the Claude pane and plan-check whichever host wrote them.
   [/Call the `code-review` skill on the given range[\s\S]*?connects to\./, 'Review the given range by reading the diff and the code it touches.'],
   [/ and do not call the `code-review` skill\./, '.'],
   [/, with the `code-review` skill\./, ', by reading the diff and the code it touches.'],
-  [/\*\*code-review\*\*/, '**review**'],
-  [/`code-review`, `probe`/, '`review`, `probe`'],
   [/AskUserQuestion cards/g, 'questions'],
   [/AskUserQuestion/g, ASK],
   [/`?\/starter:([a-z-]+)`?/g, 'the `groundwork-$1` skill'],
@@ -56,7 +56,7 @@ export function neutral(text, root) {
   for (const [from, to] of TABLE) {
     out = out.replace(from, to)
   }
-  const left = NOT_PORTED.exec(out)
+  const left = NOT_PORTED.exec(out.replace(/\*\*code-review\*\*|`code-review`, `probe`/g, ''))
   if (left) {
     throw new Failure(`ported text still contains "${left[0]}"`)
   }
@@ -83,8 +83,9 @@ function skillFiles(home, root) {
   for (const name of SKILLS) {
     const { front, body } = split(neutral(read(join(source, 'skills', name, 'SKILL.md')), root))
     const dir = join(home, '.agents', 'skills', `groundwork-${name}`)
-    files.push([join(dir, 'SKILL.md'), `---\nname: groundwork-${name}\ndescription: ${JSON.stringify(front.description)}\n---\n${body}`])
-    // Implicit invocation off: the source skills ask for it with disable-model-invocation (Codex reads this file; OpenCode doesn't).
+    files.push([join(dir, 'SKILL.md'), `---\nname: groundwork-${name}\ndescription: ${JSON.stringify(front.description)}\nmetadata:\n  opencode/autoinvoke: false\n---\n${body}`])
+    // The source skills are user-invoked only: openai.yaml turns implicit invocation off in Codex, and metadata
+    // opencode/autoinvoke does the same in OpenCode (the Agent Skills spec has no top-level field for it).
     files.push([join(dir, 'agents', 'openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n'])
   }
   return files

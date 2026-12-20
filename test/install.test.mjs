@@ -244,7 +244,7 @@ test('codex writes skills, agents, the AGENTS.md block and three hook entries', 
   const skills = join(s.home, '.agents', 'skills')
   for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'clean-worktrees']) {
     const text = readFileSync(join(skills, `groundwork-${name}`, 'SKILL.md'), 'utf8')
-    assert.match(text, new RegExp(`^---\\nname: groundwork-${name}\\ndescription: ".+"\\n---\\n`))
+    assert.match(text, new RegExp(`^---\\nname: groundwork-${name}\\ndescription: ".+"\\nmetadata:\\n  opencode/autoinvoke: false\\n---\\n`))
     assert.equal(readFileSync(join(skills, `groundwork-${name}`, 'agents', 'openai.yaml'), 'utf8'), 'policy:\n  allow_implicit_invocation: false\n')
   }
   assert.ok(!existsSync(join(skills, 'groundwork-setup')))
@@ -350,6 +350,17 @@ test('opencode writes three subagents; reader and reviewer may not edit', () => 
   assert.ok(existsSync(join(s.home, '.agents', 'skills', 'groundwork-grill', 'SKILL.md')))
 })
 
+test('opencode skills are hidden from the model with metadata opencode/autoinvoke', () => {
+  const s = sandbox()
+  assert.equal(s.install('opencode').status, 0)
+  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'clean-worktrees']) {
+    const text = readFileSync(join(s.home, '.agents', 'skills', `groundwork-${name}`, 'SKILL.md'), 'utf8')
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(text)[1]
+    assert.match(front, /^metadata:\n  opencode\/autoinvoke: false$/m, name)
+    assert.ok(!/disable-model-invocation/.test(front), name)
+  }
+})
+
 test('opencode adds the installed rules.md to instructions, and leaves a config it cannot edit alone', () => {
   const s = sandbox()
   s.install('opencode')
@@ -399,6 +410,8 @@ test('leftover: no installed text names a Claude-only tool, variable or command'
   assert.equal(s.install('codex').status, 0)
   assert.equal(s.install('opencode').status, 0)
   const forbidden = ['AskUserQuestion', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', '/starter:', '$ARGUMENTS', 'code-review', '/phase', 'subagent_type']
+  // `code-review` is allowed only as the cycle's phase name, never as the skill.
+  const phaseName = /\*\*code-review\*\*|`code-review`, `probe`/g
   const files = []
   const walk = dir => {
     for (const name of readdirSync(dir)) {
@@ -410,8 +423,11 @@ test('leftover: no installed text names a Claude-only tool, variable or command'
   // The copied scripts are the Claude plugin's own and keep its names; install.json holds paths.
   const texts = files.filter(f => !/[\\/]scripts[\\/]/.test(f) && !f.endsWith('install.json'))
   assert.ok(texts.length >= 20, `${texts.length} text files`)
+  const cycle = readFileSync(join(s.home, '.agents', 'skills', 'groundwork-cycle', 'SKILL.md'), 'utf8')
+  assert.ok(cycle.includes('**code-review** (`reviewer`)') && cycle.includes('`build`, `code-review`, `probe`'), 'the phase name stays')
+  assert.ok(!/code-review[` ]*skill/.test(cycle))
   for (const file of texts) {
-    const text = readFileSync(file, 'utf8')
+    const text = readFileSync(file, 'utf8').replace(phaseName, '')
     for (const word of forbidden) {
       assert.ok(!text.includes(word), `${file} contains ${word}`)
     }
