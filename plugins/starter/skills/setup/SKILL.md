@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Configure claude-starter's pieces that a plugin can't ship itself - the optional context7 MCP server and the optional i-have-adhd and ponytail plugins - and turn the working rules or the review gate on or off, after showing exactly what will change. Also removes the old copy of the rules that versions before 0.8 wrote into ~/.claude/CLAUDE.md. Run with "check" to only report the current state, or with "skip" / "unskip" to stop or resume the per-project reminders about REVIEW.md and claude-code-setup.
+description: Configure agent-groundwork's pieces that a plugin can't ship itself - the optional context7 MCP server and the optional i-have-adhd and ponytail plugins - and turn the working rules or the review gate on or off, after showing exactly what will change. Also removes the old copy of the rules that versions before 0.8 wrote into ~/.claude/CLAUDE.md. Run with "check" to only report the current state, or with "skip" / "unskip" to stop or resume the per-project reminders about REVIEW.md and claude-code-setup.
 disable-model-invocation: true
 argument-hint: "[check | skip review-md|probe-md|project-setup | unskip review-md|probe-md|project-setup]"
 ---
@@ -51,6 +51,6 @@ Build one command with a flag for each answer, and run it when there is at least
 node "${CLAUDE_PLUGIN_ROOT}/scripts/setup.mjs" apply [--remove-old-rules] [--rules on|off] [--context7] [--review-gate on|off] --data "${CLAUDE_PLUGIN_DATA}"
 ```
 
-For i-have-adhd, run `claude plugin install i-have-adhd@claude-starter`. For ponytail, run `claude plugin install ponytail@claude-starter`; it takes effect in the next session.
+For i-have-adhd, run `claude plugin install i-have-adhd@agent-groundwork`. For ponytail, run `claude plugin install ponytail@agent-groundwork`; it takes effect in the next session.
 
 Then run `check` again and report the new state. Say that rule changes take effect in the next session, and that a newly registered MCP server shows up after a restart.

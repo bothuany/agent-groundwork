@@ -1,4 +1,4 @@
-# claude-starter: the details
+# agent-groundwork: the details
 
 The [README](../README.md) is the short version. This page keeps the numbers, the evidence and the fine print. Not every piece was measured before it shipped: what was, and what was not, is stated below.
 
@@ -50,8 +50,8 @@ Since 0.6, the coordination itself runs in a workflow of Sonnet agents, so the O
 Needs **Node.js 18+** on PATH: the hooks and scripts run with `node`, and Claude Code's native installer doesn't include it. Without Node, the session-start hook shows an error each time.
 
 ```bash
-claude plugin marketplace add bothuany/claude-starter
-claude plugin install starter@claude-starter
+claude plugin marketplace add bothuany/agent-groundwork
+claude plugin install starter@agent-groundwork
 ```
 
 The rules and the review gate work from the next session; nothing is written to your CLAUDE.md. Optionally, run `/starter:setup` in a session. It shows each change and asks before making it:
@@ -228,7 +228,7 @@ All three are offered by `/starter:setup`, and none is installed without a yes.
 | [**i-have-adhd**](https://github.com/ayghri/i-have-adhd) | A separate third-party plugin (MIT, pinned to v0.4.1) that shapes answers: next action first, numbered steps, no tangents | A SessionStart hook adds its instructions to every session |
 | [**ponytail**](https://github.com/DietrichGebert/ponytail) | A separate third-party plugin (MIT, pinned to v5.3.3), "the laziest senior dev in the room": reuse what the repo has, standard library first, the smallest code that works, never cutting validation, security or tests. Adds `/ponytail-review`, `/ponytail-audit` and a cost band above the prompt | Its instructions load into every session through its own hooks. After each turn it writes a row (cost, tokens, tests) to `~/.config/ponytail/band/` on your machine; nothing leaves unless you set its webhook |
 
-You can install the two third-party plugins directly, too: `claude plugin install i-have-adhd@claude-starter` or `claude plugin install ponytail@claude-starter`. Their claims and numbers are their authors', not measured here.
+You can install the two third-party plugins directly, too: `claude plugin install i-have-adhd@agent-groundwork` or `claude plugin install ponytail@agent-groundwork`. Their claims and numbers are their authors', not measured here.
 
 ## The evidence
 
@@ -417,7 +417,7 @@ Removed in 0.10, with its skill and its workflow. On the small plan, fan-out wit
 ## Uninstall
 
 ```bash
-claude plugin uninstall starter@claude-starter
+claude plugin uninstall starter@agent-groundwork
 ```
 
 Then undo what setup wrote, if you want it gone. If you use `CLAUDE_CONFIG_DIR`, read that folder for `~/.claude` below.
@@ -425,7 +425,7 @@ Then undo what setup wrote, if you want it gone. If you use `CLAUDE_CONFIG_DIR`,
 - If you used a version before 0.8 and never ran setup since, delete the block between `claude-starter:begin` and `claude-starter:end` in `~/.claude/CLAUDE.md`.
 - If an older version of setup set `worktree.baseRef` (before 0.10), remove it from the project's `.claude/settings.local.json` or from `~/.claude/settings.json`.
 - If setup added them, run `claude mcp remove --scope user context7`.
-- If you added them, run `claude plugin uninstall i-have-adhd@claude-starter` and `claude plugin uninstall ponytail@claude-starter`.
+- If you added them, run `claude plugin uninstall i-have-adhd@agent-groundwork` and `claude plugin uninstall ponytail@agent-groundwork`.
 - Delete the `*.starter-backup` files.
 
 ## Tests

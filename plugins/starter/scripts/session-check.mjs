@@ -63,7 +63,7 @@ try {
   }
 
   if (notes.length) {
-    console.log(JSON.stringify({ systemMessage: `claude-starter: ${notes.join('. ')}.` }))
+    console.log(JSON.stringify({ systemMessage: `agent-groundwork: ${notes.join('. ')}.` }))
     for (const write of afterPrint) {
       try {
         write()

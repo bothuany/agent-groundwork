@@ -1,6 +1,6 @@
 {
   "$schema": "https://www.schemastore.org/claude-code-marketplace.json",
-  "name": "claude-starter",
+  "name": "agent-groundwork",
   "description": "A small, opinionated user-level Claude Code setup.",
   "owner": { "name": "Batuhan Dikmen" },
   "plugins": [

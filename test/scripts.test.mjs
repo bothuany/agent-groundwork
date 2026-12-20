@@ -217,7 +217,7 @@ test('the rules hook injects rules.md into the session, and nothing when the rul
   const { dir, env } = configDir()
   const injected = rulesHook(dir, env)
   assert.equal(injected.hookEventName, 'SessionStart')
-  assert.match(injected.additionalContext, /^## Working rules \(claude-starter\)/)
+  assert.match(injected.additionalContext, /^## Working rules \(agent-groundwork\)/)
   run('setup.mjs', ['apply', '--rules', 'off', '--data', env.CLAUDE_PLUGIN_DATA], dir, env)
   assert.equal(rulesHook(dir, env), null)
   run('setup.mjs', ['apply', '--rules', 'on', '--data', env.CLAUDE_PLUGIN_DATA], dir, env)
@@ -598,7 +598,7 @@ const projectLine = (cwd, env) => {
   assert.equal(result.status, 0)
   assert.equal(result.stderr, '')
   const message = result.stdout.trim() ? JSON.parse(result.stdout).systemMessage : ''
-  return message.replace(/^claude-starter: /, '').replace(/\.$/, '').split('. ').find(note => note.startsWith('this project')) ?? ''
+  return message.replace(/^agent-groundwork: /, '').replace(/\.$/, '').split('. ').find(note => note.startsWith('this project')) ?? ''
 }
 
 const skillCall = (cwd, env, skill) => hookCall(env, { hook_event_name: 'PostToolUse', tool_name: 'Skill', cwd, tool_input: { skill } })

@@ -1,12 +1,12 @@
-# claude-starter
+# agent-groundwork
 
 A small Claude Code setup. It asks before it assumes, reviews risky changes, and gives a piece of work a named cycle: a plan file, a clean-context build, and reviews that start fresh.
 
 [![version 0.12.0](https://img.shields.io/badge/version-0.12.0-555?style=flat-square)](plugins/starter/.claude-plugin/plugin.json) [![MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)](LICENSE)
 
 ```bash
-claude plugin marketplace add bothuany/claude-starter
-claude plugin install starter@claude-starter
+claude plugin marketplace add bothuany/agent-groundwork
+claude plugin install starter@agent-groundwork
 ```
 
 Works from your next session. Nothing is written to your `CLAUDE.md`. Needs Node.js 18+.

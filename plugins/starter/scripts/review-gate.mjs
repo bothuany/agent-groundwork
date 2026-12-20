@@ -181,7 +181,7 @@ function headOf(cwd) {
 }
 
 function dataDir() {
-  return process.env.CLAUDE_PLUGIN_DATA || join(tmpdir(), 'claude-starter')
+  return process.env.CLAUDE_PLUGIN_DATA || join(tmpdir(), 'agent-groundwork')
 }
 
 function sessionFiles(sessionId) {
@@ -261,7 +261,7 @@ function stop(input) {
   const list = changed.slice(0, 8).map(f => f.path).join(', ') + (changed.length > 8 ? ', ...' : '')
   console.log(JSON.stringify({
     decision: 'block',
-    reason: `claude-starter review gate: since the last review this session changed ${size.files} non-test file(s), ` +
+    reason: `agent-groundwork review gate: since the last review this session changed ${size.files} non-test file(s), ` +
       `${size.lines} line(s) (${list}). Send the change to the \`reviewer\` subagent, which runs code-review itself, or call the code-review ` +
       `skill with the Skill tool if that agent isn't available (effort: the one the repository's REVIEW.md gives this ` +
       `change's risk tier; \`medium\` when there is no REVIEW.md or the tier is unclear). For each ` +
