@@ -140,24 +140,24 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
 
 ## Items
 
-Every check runs with the tap reporter and fails when no test matched.
+Every check fails when a test fails or when no test of that name ran (node counts the file itself as a passing test, so the checks look for the named `ok` line).
 
 - [ ] 1. `tools/install.mjs`: arguments, `CODEX_HOME`/`XDG_CONFIG_HOME`, the shared root, `install.json`,
   host-neutral text table, `--uninstall`; `test/install.test.mjs` against temp homes, tests named
   `multi-harness/RC01 ...` and `multi-harness/RC02 ...`.
-  check: `node --test --test-reporter=tap --test-name-pattern="RC0[12]" test/install.test.mjs | grep -Eq "^# pass [1-9]"`
+  check: `out=$(node --test --test-reporter=tap --test-name-pattern="RC0[12]" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - multi-harness/RC0[12]"`
 - [ ] 2. Codex output: skills + openai.yaml, three agent TOMLs (parse: `name`, `description`,
   `developer_instructions`), AGENTS.md block (32 KiB warning), hooks.json entries with the command format above.
   Tests named `codex ...`.
-  check: `node --test --test-reporter=tap --test-name-pattern="^codex" test/install.test.mjs | grep -Eq "^# pass [1-9]"`
+  check: `out=$(node --test --test-reporter=tap --test-name-pattern="^codex" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - codex"`
 - [ ] 3. OpenCode output: three agent markdowns (`mode: subagent`, reader/reviewer edit deny), `instructions`
   entry, the `.jsonc`/comments case. Tests named `opencode ...`.
-  check: `node --test --test-reporter=tap --test-name-pattern="^opencode" test/install.test.mjs | grep -Eq "^# pass [1-9]"`
+  check: `out=$(node --test --test-reporter=tap --test-name-pattern="^opencode" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - opencode"`
 - [ ] 4. `review-gate.mjs`: `--host codex` (`mark`, transcript-free `stop`, Codex reason text), `--data` for
   start/stop/mark; Claude behaviour unchanged. Test named `multi-harness/RC03 ...` in `test/scripts.test.mjs`.
-  check: `node --test --test-reporter=tap test/scripts.test.mjs | grep -Eq "^# fail 0" && node --test --test-reporter=tap --test-name-pattern=RC03 test/scripts.test.mjs | grep -Eq "^# pass [1-9]"`
+  check: `node --test test/scripts.test.mjs && out=$(node --test --test-reporter=tap --test-name-pattern=RC03 test/scripts.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - multi-harness/RC03"`
 - [ ] 5. A `leftover ...` test installs both hosts and greps every written file for the list above.
-  check: `node --test --test-reporter=tap --test-name-pattern="^leftover" test/install.test.mjs | grep -Eq "^# pass [1-9]"`
+  check: `out=$(node --test --test-reporter=tap --test-name-pattern="^leftover" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - leftover"`
 - [ ] 6. README section "Codex and OpenCode" (install, what works, what is missing, the unconfirmed points, the
   `/hooks` trust step, turning the gate off) and a DETAILS.md section; version 0.13.0 in plugin.json and the badge.
   check: `grep -q "Codex and OpenCode" README.md && grep -q "version-0.13.0" README.md && grep -q "Codex and OpenCode" docs/DETAILS.md && grep -q '"version": "0.13.0"' plugins/starter/.claude-plugin/plugin.json`
