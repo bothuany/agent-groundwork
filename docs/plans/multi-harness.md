@@ -2,7 +2,6 @@
 cycle: multi-harness
 author: rbdikmen@gmail.com
 phase: code-review
-waiting: user
 branch: cycle/multi-harness
 ---
 
@@ -183,3 +182,4 @@ repo is touched. The log says "not run live in Codex/OpenCode".
 - plan-review: user approved the plan and rule cards RC01-RC03 (2026-12-21)
 - build: writer, items 1-6, plan-check PASS 6/6 · rules 3/3; install tests 15/15, scripts tests green
 - code-review: 3 rounds (5, 2, 1 findings); rounds 1-2 fixed with tests; round 3: one minor finding (empty host record after a failed install keeps shared files); asked the user
+- code-review: user chose to fix the round-3 finding and go on to the probe (2026-12-21)
