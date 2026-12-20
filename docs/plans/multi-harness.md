@@ -1,7 +1,7 @@
 ---
 cycle: multi-harness
 author: rbdikmen@gmail.com
-phase: probe
+phase: done
 branch: cycle/multi-harness
 ---
 
@@ -184,3 +184,4 @@ repo is touched. The log says "not run live in Codex/OpenCode".
 - code-review: 3 rounds (5, 2, 1 findings); rounds 1-2 fixed with tests; round 3: one minor finding (empty host record after a failed install keeps shared files); asked the user
 - code-review: user chose to fix the round-3 finding and go on to the probe (2026-12-21)
 - code-review: round-3 finding fixed with test multi-harness/RC02; repro rerun: only <tmp>/.codex left; install tests 21/21
+- probe: not run live in Codex/OpenCode (neither installed). Ran for real against a temp home: `install.mjs codex|opencode --home <tmp>` wrote 24 files (root, 5 skills + openai.yaml, 3+3 agents, AGENTS.md block, hooks.json, opencode.json instructions); the three hooks.json commands run as written in a temp git repo: start exit 0; stop after 3 files/60 lines -> {"decision":"block",...reviewer...}; mark agent_type reviewer; stop -> no output; uninstall both -> <tmp> empty. plan-check PASS 6/6 · rules 3/3.
