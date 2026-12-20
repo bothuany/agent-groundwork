@@ -7,7 +7,7 @@
 // ~/.agent-groundwork/install.json, so --uninstall removes exactly those. Files that are the user's (AGENTS.md,
 // hooks.json, opencode.json) only gain a block, hook entries or one `instructions` entry; one that can't be read safely
 // is never written. CODEX_HOME and XDG_CONFIG_HOME are honoured; OPENCODE_CONFIG is not.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -176,31 +176,40 @@ function checkHooks(data, path) {
 }
 
 // ---- directories we made, so uninstall can take them away again ---------------------------------------------------
+// Every directory install itself creates is recorded one by one (the missing ancestors too), and only those are removed.
 function makeDir(dir, made) {
-  // Windows returns the long-path form (\\?\C:\...) here.
-  const first = mkdirSync(dir, { recursive: true })?.replace(/^\\\\\?\\/, '')
-  if (first && !made.includes(first)) {
-    made.push(first)
+  const missing = []
+  for (let d = dir; !lstatSync(d, { throwIfNoEntry: false }); d = dirname(d)) {
+    missing.push(d)
+  }
+  mkdirSync(dir, { recursive: true })
+  for (const d of missing) {
+    if (!made.includes(d)) {
+      made.push(d)
+    }
   }
 }
 
+// The file is recorded before it is written, so a write that fails halfway is still undone by uninstall.
 function write(path, content, made, files) {
   makeDir(dirname(path), made)
-  writeFileSync(path, content)
   if (!files.includes(path)) {
     files.push(path)
   }
+  writeFileSync(path, content)
 }
 
-function pruneEmpty(dir) {
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-    return
-  }
-  for (const name of readdirSync(dir)) {
-    pruneEmpty(join(dir, name))
-  }
-  if (!readdirSync(dir).length) {
-    rmdirSync(dir)
+// Deepest first, each only if it is a real directory (a link is never followed) and empty: no recursion into other
+// people's folders.
+function removeDirs(dirs) {
+  for (const dir of [...dirs].sort((x, y) => y.length - x.length)) {
+    try {
+      if (lstatSync(dir).isDirectory() && !readdirSync(dir).length) {
+        rmdirSync(dir)
+      }
+    } catch {
+      // already gone, or not ours to remove
+    }
   }
 }
 
@@ -208,9 +217,7 @@ function removeFiles(files, made) {
   for (const file of files) {
     rmSync(file, { force: true })
   }
-  for (const dir of made) {
-    pruneEmpty(dir)
-  }
+  removeDirs(made)
 }
 
 // ---- main ---------------------------------------------------------------------------------------------------------------
@@ -233,10 +240,10 @@ function installShared(p, state) {
   for (const name of SCRIPTS) {
     const to = join(p.root, 'scripts', `${name}.mjs`)
     makeDir(dirname(to), dirs)
-    copyFileSync(join(source, 'scripts', `${name}.mjs`), to)
     if (!files.includes(to)) {
       files.push(to)
     }
+    copyFileSync(join(source, 'scripts', `${name}.mjs`), to)
   }
   write(join(p.root, 'rules.md'), `${neutral(read(join(source, 'rules.md')), p.root).trim()}\n`, dirs, files)
   makeDir(join(p.root, 'data'), dirs)
@@ -260,6 +267,7 @@ function installCodex(p, state) {
   const hooks = readJson(hooksJson, 'hooks.json')
   checkHooks(hooks.data, hooksJson)
 
+  state.hosts.codex = record
   installShared(p, state)
   for (const name of AGENTS) {
     write(join(p.codex, 'agents', `${name}.toml`), codexAgent(agentParts(name, p.root)), record.dirs, record.files)
@@ -297,7 +305,6 @@ function installCodex(p, state) {
   writeJson(hooksJson, data)
   record.hooks = { path: hooksJson, created: old2.created || !hooks.exists, newEvents: [...newEvents], hooksKey }
 
-  state.hosts.codex = record
   console.log(`codex: installed (agents in ${join(p.codex, 'agents')}, rules block in ${agentsMd}, hooks in ${hooksJson})`)
   console.log('codex: open /hooks in Codex once and trust the three agent-groundwork hooks, or they will not run.')
 }
@@ -327,6 +334,7 @@ function installOpencode(p, state) {
     config = { exists: false, data: { $schema: 'https://opencode.ai/config.json' } }
   }
 
+  state.hosts.opencode = record
   installShared(p, state)
   for (const name of AGENTS) {
     write(join(p.opencode, 'agents', `${name}.md`), opencodeAgent(agentParts(name, p.root)), record.dirs, record.files)
@@ -348,7 +356,6 @@ function installOpencode(p, state) {
     console.log(`  "${entry}"`)
     record.manual = { path: manual, entry }
   }
-  state.hosts.opencode = record
   console.log(`opencode: installed (agents in ${join(p.opencode, 'agents')})`)
 }
 
@@ -364,8 +371,9 @@ function uninstallCodex(p, record, failures) {
       let before = text.slice(0, found.start)
       let after = text.slice(found.end)
       after = after.startsWith('\r\n') ? after.slice(2) : after.startsWith('\n') ? after.slice(1) : after
+      // The blank line install added goes with the block; when the user's text follows it, that text keeps its own line.
       if (md.sep && before.endsWith(md.sep)) {
-        before = before.slice(0, -md.sep.length)
+        before = before.slice(0, after === '' ? -md.sep.length : -(md.sep.startsWith('\r\n') ? 2 : 1))
       }
       if (before + after === '' && md.created) {
         rmSync(md.path)
@@ -400,9 +408,7 @@ function uninstallCodex(p, record, failures) {
       failures.push(e.message)
     }
   }
-  for (const dir of record.dirs) {
-    pruneEmpty(dir)
-  }
+  removeDirs(record.dirs)
 }
 
 function uninstallOpencode(p, record, failures) {
@@ -430,9 +436,7 @@ function uninstallOpencode(p, record, failures) {
   if (record.manual) {
     console.log(`opencode: remove "${record.manual.entry}" from "instructions" in ${record.manual.path} yourself.`)
   }
-  for (const dir of record.dirs) {
-    pruneEmpty(dir)
-  }
+  removeDirs(record.dirs)
 }
 
 function main(argv) {
@@ -460,14 +464,18 @@ function main(argv) {
     } else {
       removeFiles([...state.shared.files, p.state], [])
       rmSync(join(p.root, 'data'), { recursive: true, force: true })
-      for (const dir of state.shared.dirs) {
-        pruneEmpty(dir)
-      }
+      removeDirs(state.shared.dirs)
     }
     console.log(`${host}: uninstalled`)
   } else {
-    ;(host === 'codex' ? installCodex : installOpencode)(p, state)
-    writeJson(p.state, state)
+    try {
+      ;(host === 'codex' ? installCodex : installOpencode)(p, state)
+    } finally {
+      // Whatever was written is recorded, even when a later step fails, so uninstall can undo it.
+      if (existsSync(p.root)) {
+        writeJson(p.state, state)
+      }
+    }
   }
   for (const failure of failures) {
     console.error(failure)
@@ -478,9 +486,6 @@ function main(argv) {
 try {
   process.exitCode = main(process.argv.slice(2))
 } catch (e) {
-  if (!(e instanceof Failure)) {
-    throw e
-  }
-  console.error(e.message)
+  console.error(e instanceof Failure ? e.message : `error: ${e.message}`)
   process.exitCode = 1
 }

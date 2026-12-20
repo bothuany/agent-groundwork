@@ -39,7 +39,7 @@ so every file we write follows a documented format, and the README says plainly 
   trusted in `/hooks`; every hook gets `session_id`, `cwd`; `SubagentStart` adds `agent_type`; `Stop` adds
   `stop_hook_active`; Stop `{"decision":"block","reason"}` makes Codex continue with the reason.
   learn.chatgpt.com/docs/{build-skills, agent-configuration/subagents, agent-configuration/agents-md, hooks}.
-- OpenCode: skills also read from `~/.agents/skills` (ID = folder name; `disable-model-invocation` hides it from
+- OpenCode: skills also read from `~/.agents/skills` (ID = folder name; `disable-model-invocation` or `metadata` `opencode/autoinvoke: false` hides it from
   the model); agents in `~/.config/opencode/agents/<name>.md` with `mode: subagent` and `permissions` rules
   (`action: edit|shell|...`, `effect: allow|ask|deny`; writer: re-read opencode.ai/docs/agents before item 3);
   `instructions` array in `~/.config/opencode/opencode.json(c)` accepting absolute and `~/` paths; the question
@@ -98,7 +98,7 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
   | no hooks.json | install, uninstall | no hooks.json |
   | hooks.json not JSON, or `hooks` not an object | install | file unchanged, error printed, exit 1 |
   | opencode.json with comments | install | file unchanged, line to add printed |
-- **Test:** multi-harness/RC01 AGENTS.md comes back byte for byte, and a file install created is deleted; multi-harness/RC01 hooks.json keeps the user's hooks; one it can't read is never written; multi-harness/RC01 opencode.json gets one instructions entry and comes back equal; comments are left alone
+- **Test:** multi-harness/RC01 AGENTS.md comes back byte for byte, and a file install created is deleted; multi-harness/RC01 hooks.json keeps the user's hooks; one it can't read is never written; multi-harness/RC01 opencode.json gets one instructions entry and comes back equal; comments are left alone; multi-harness/RC01 text the user adds after the block keeps its own line on uninstall; multi-harness/RC01 uninstall removes only the folders install made, and never another tool's empty ones; multi-harness/RC01 an error midway still records what was written, so uninstall restores everything
 
 ### RC02 Install is idempotent
 - **Priority:** P1

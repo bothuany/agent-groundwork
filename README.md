@@ -118,7 +118,7 @@ Missing: `setup`, `monthly-review` and `visual-plan` (they use Claude-only comma
 
 Not confirmed, because nothing was run live:
 
-- whether Codex's `agent_type` in the SubagentStart hook equals the agent's `name` (the gate counts a reviewer when it matches `reviewer`);
+- whether Codex's `agent_type` in the SubagentStart hook equals the agent's `name` (the gate counts a reviewer when it matches `reviewer`, as soon as it starts, as Claude's gate does);
 - whether that hook's `session_id` is the parent session's (if not, the gate asks once per change set even after a review);
 - which shell Codex runs hook commands in on Windows (the commands are `node "<path>" ...` with forward slashes);
 - whether Codex has a question tool outside plan mode (the skills say: ask in your reply and wait);

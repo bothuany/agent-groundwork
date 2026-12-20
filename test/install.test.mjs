@@ -2,7 +2,7 @@
 // Neither Codex nor OpenCode runs here: these check the files the installer writes and removes, not the hosts.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -432,4 +432,63 @@ test('leftover: no installed text names a Claude-only tool, variable or command'
       assert.ok(!text.includes(word), `${file} contains ${word}`)
     }
   }
+})
+
+// ---- review findings --------------------------------------------------------------------------------------------------
+
+test('multi-harness/RC01 text the user adds after the block keeps its own line on uninstall', () => {
+  for (const [original, nl] of [['abc', '\n'], ['abc\n', '\n'], ['abc\r\n', '\r\n'], ['abc', '\n'], ['', '\n']]) {
+    const s = sandbox()
+    s.put(s.agentsMd, original)
+    assert.equal(s.install('codex').status, 0)
+    writeFileSync(s.agentsMd, readFileSync(s.agentsMd, 'utf8') + 'user text\n')
+    assert.equal(s.uninstall('codex').status, 0)
+    const expected = original === '' ? 'user text\n' : original.endsWith('\n') ? original + 'user text\n' : original + nl + 'user text\n'
+    assert.equal(readFileSync(s.agentsMd, 'utf8'), expected, JSON.stringify(original))
+  }
+  // A file install created, with the user's text appended after the block: the text stays alone.
+  const s = sandbox()
+  s.install('codex')
+  writeFileSync(s.agentsMd, readFileSync(s.agentsMd, 'utf8') + 'user text\n')
+  s.uninstall('codex')
+  assert.equal(readFileSync(s.agentsMd, 'utf8'), 'user text\n')
+})
+
+test('multi-harness/RC01 uninstall removes only the folders install made, and never another tool\'s empty ones', () => {
+  const s = sandbox()
+  assert.equal(s.install('opencode').status, 0)
+  // Another tool's folders appear beside and inside ours after install.
+  mkdirSync(join(s.xdg, 'othertool', 'cache'), { recursive: true })
+  mkdirSync(join(s.xdg, 'opencode', 'agents', 'mine'))
+  mkdirSync(join(s.home, '.agents', 'other-skills'), { recursive: true })
+  assert.equal(s.uninstall('opencode').status, 0)
+  assert.ok(existsSync(join(s.xdg, 'othertool', 'cache')))
+  assert.ok(existsSync(join(s.xdg, 'opencode', 'agents', 'mine')))
+  assert.ok(existsSync(join(s.home, '.agents', 'other-skills')))
+  assert.ok(!existsSync(join(s.home, '.agent-groundwork')))
+  assert.ok(!existsSync(join(s.home, '.agents', 'skills')))
+  // Folders that existed before install, empty or not, stay.
+  const t = sandbox()
+  mkdirSync(join(t.codex, 'agents'), { recursive: true })
+  mkdirSync(join(t.home, '.agents', 'skills'), { recursive: true })
+  t.install('codex')
+  t.uninstall('codex')
+  assert.deepEqual(Object.keys(tree(t.home)).sort(), ['.agents/', '.agents/skills/', '.codex/', '.codex/agents/'])
+})
+
+test('multi-harness/RC01 an error midway still records what was written, so uninstall restores everything', () => {
+  const s = sandbox()
+  s.put(s.agentsMd, 'mine\n')
+  const hooks = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } })
+  s.put(s.hooksJson, hooks)
+  chmodSync(s.hooksJson, 0o444)
+  const r = s.install('codex')
+  assert.equal(r.status, 1)
+  assert.equal(r.err.trim().split('\n').length, 1, r.err)
+  assert.ok(!/\n\s+at /.test(r.err))
+  assert.ok(existsSync(join(s.home, '.agent-groundwork', 'install.json')))
+  assert.equal(s.uninstall('codex').status, 0)
+  assert.equal(readFileSync(s.agentsMd, 'utf8'), 'mine\n')
+  assert.equal(readFileSync(s.hooksJson, 'utf8'), hooks)
+  assert.deepEqual(Object.keys(tree(s.home)).sort(), ['.codex/', '.codex/AGENTS.md', '.codex/hooks.json'])
 })
