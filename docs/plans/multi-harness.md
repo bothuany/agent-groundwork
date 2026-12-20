@@ -98,7 +98,7 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
   | no hooks.json | install, uninstall | no hooks.json |
   | hooks.json not JSON, or `hooks` not an object | install | file unchanged, error printed, exit 1 |
   | opencode.json with comments | install | file unchanged, line to add printed |
-- **Test:**
+- **Test:** multi-harness/RC01 AGENTS.md comes back byte for byte, and a file install created is deleted; multi-harness/RC01 hooks.json keeps the user's hooks; one it can't read is never written; multi-harness/RC01 opencode.json gets one instructions entry and comes back equal; comments are left alone
 
 ### RC02 Install is idempotent
 - **Priority:** P1
@@ -113,7 +113,7 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
   | codex twice | 1 | 1 | - |
   | opencode twice | - | - | 1 |
   | codex, opencode, uninstall opencode | 1 | 1 | 0; skills and scripts still there |
-- **Test:**
+- **Test:** multi-harness/RC02 installing twice gives the same files as once; multi-harness/RC02 the second host leaves the first host working, and uninstall takes only its own
 
 ### RC03 Codex review gate counts a reviewer subagent as a review
 - **Priority:** P1
@@ -135,29 +135,29 @@ Host-neutral text, one table in the installer, applied to skills, agents and rul
   | 3 files, 60 lines | no | true | nothing (base moves) |
   | reviewed + stop, then 60 more lines | no new mark | false | block |
   | `mark` with agent_type `worker` | - | false | block |
-- **Test:**
+- **Test:** multi-harness/RC03 the codex gate counts a reviewer subagent as a review and reads no transcript
 
 ## Items
 
 Every check fails when a test fails or when no test of that name ran (node counts the file itself as a passing test, so the checks look for the named `ok` line).
 
-- [ ] 1. `tools/install.mjs`: arguments, `CODEX_HOME`/`XDG_CONFIG_HOME`, the shared root, `install.json`,
+- [x] 1. `tools/install.mjs`: arguments, `CODEX_HOME`/`XDG_CONFIG_HOME`, the shared root, `install.json`,
   host-neutral text table, `--uninstall`; `test/install.test.mjs` against temp homes, tests named
   `multi-harness/RC01 ...` and `multi-harness/RC02 ...`.
   check: `out=$(node --test --test-reporter=tap --test-name-pattern="RC0[12]" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - multi-harness/RC0[12]"`
-- [ ] 2. Codex output: skills + openai.yaml, three agent TOMLs (parse: `name`, `description`,
+- [x] 2. Codex output: skills + openai.yaml, three agent TOMLs (parse: `name`, `description`,
   `developer_instructions`), AGENTS.md block (32 KiB warning), hooks.json entries with the command format above.
   Tests named `codex ...`.
   check: `out=$(node --test --test-reporter=tap --test-name-pattern="^codex" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - codex"`
-- [ ] 3. OpenCode output: three agent markdowns (`mode: subagent`, reader/reviewer edit deny), `instructions`
+- [x] 3. OpenCode output: three agent markdowns (`mode: subagent`, reader/reviewer edit deny), `instructions`
   entry, the `.jsonc`/comments case. Tests named `opencode ...`.
   check: `out=$(node --test --test-reporter=tap --test-name-pattern="^opencode" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - opencode"`
-- [ ] 4. `review-gate.mjs`: `--host codex` (`mark`, transcript-free `stop`, Codex reason text), `--data` for
+- [x] 4. `review-gate.mjs`: `--host codex` (`mark`, transcript-free `stop`, Codex reason text), `--data` for
   start/stop/mark; Claude behaviour unchanged. Test named `multi-harness/RC03 ...` in `test/scripts.test.mjs`.
   check: `node --test test/scripts.test.mjs && out=$(node --test --test-reporter=tap --test-name-pattern=RC03 test/scripts.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - multi-harness/RC03"`
-- [ ] 5. A `leftover ...` test installs both hosts and greps every written file for the list above.
+- [x] 5. A `leftover ...` test installs both hosts and greps every written file for the list above.
   check: `out=$(node --test --test-reporter=tap --test-name-pattern="^leftover" test/install.test.mjs) && echo "$out" | grep -Eq "^ok [0-9]+ - leftover"`
-- [ ] 6. README section "Codex and OpenCode" (install, what works, what is missing, the unconfirmed points, the
+- [x] 6. README section "Codex and OpenCode" (install, what works, what is missing, the unconfirmed points, the
   `/hooks` trust step, turning the gate off) and a DETAILS.md section; version 0.13.0 in plugin.json and the badge.
   check: `grep -q "Codex and OpenCode" README.md && grep -q "version-0.13.0" README.md && grep -q "Codex and OpenCode" docs/DETAILS.md && grep -q '"version": "0.13.0"' plugins/starter/.claude-plugin/plugin.json`
 

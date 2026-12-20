@@ -208,6 +208,15 @@ Worktrees often hold symlinks, or NTFS junctions on Windows, into the main check
 
 "Merged" means merged into your local default branch (from `origin/HEAD`, then `main`, then `master`), so unpushed merges count. If none is found, it asks instead of guessing.
 
+## Codex and OpenCode
+
+`tools/install.mjs codex|opencode [--uninstall] [--home <dir>]` ports the rules, five skills and the three role agents; the Claude plugin is unchanged. The README has the commands and the list of what is unconfirmed; this is how it is built.
+
+- **One shared root.** `~/.agent-groundwork/` holds `scripts/` (plan-check, worktrees and review-gate, copied as they are: they import only `node:` modules), `rules.md`, `data/` (gate state) and `install.json`, which lists, per host, each file written and each entry added to a user file. The skills sit in `~/.agents/skills/groundwork-<name>/`, which both tools read. Uninstalling one host removes what only that host listed; the root and the skills go with the last host.
+- **Host-neutral text.** One table in the installer rewrites the Claude-specific words in the skills, agents and rules: `${CLAUDE_PLUGIN_ROOT}` becomes the installed root, `$ARGUMENTS` "the text the user gave with the skill", `AskUserQuestion` "your harness's ask-the-user tool if it has one (`question` in OpenCode), otherwise ask in your reply and wait", `/starter:<skill>` "the `groundwork-<skill>` skill", and the `code-review` skill mentions "read the diff and the code it touches". The cycle's phase 5 is called `review` there. The installer stops if any of those words is left after the table; a test greps every installed text file for them.
+- **User files survive.** `AGENTS.md` gets one block between `<!-- agent-groundwork:begin -->` and `<!-- agent-groundwork:end -->`, in the file's own line ends, and comes back byte for byte on uninstall; `hooks.json` and `opencode.json` are parsed, our entries added (the ones whose command contains `/.agent-groundwork/scripts/`, or the `rules.md` path in `instructions`) and removed again; a file that exists only because of the install is deleted. Unbalanced markers, JSON that does not parse or a `hooks` that is not an object stop the install before anything is written.
+- **The Codex gate has no transcript.** `review-gate.mjs --host codex --data <dir>` runs the same snapshot and size threshold as Claude's. A SubagentStart hook calls `mark`: a subagent whose `agent_type` matches `(^|:)reviewer$` sets `reviewed` in the session's state, and the next Stop treats it as a review, moves the base and clears it. The block reason names only the `reviewer` agent.
+
 ## What you'll see at session start
 
 At session start the starter adds only its rules to the context. When something needs you, it shows one line that only you see:
@@ -432,6 +441,7 @@ Then undo what setup wrote, if you want it gone. If you use `CLAUDE_CONFIG_DIR`,
 
 ```bash
 node --test test/scripts.test.mjs
+node --test test/install.test.mjs
 claude plugin test plugins/starter
 ```
 
