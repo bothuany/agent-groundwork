@@ -446,7 +446,8 @@ test('the review gate counts a reviewer inside a workflow, unless something was 
     gate.hook('start')
     const start = workflow(gate, 'wf')
     agents.forEach(start)
-    gate.edit('src/a.js', 'a\n'.repeat(60))
+    // Written by the run's agents: the lead's transcript holds no call for it.
+    writeFileSync(join(gate.repo, 'src', 'a.js'), 'a\n'.repeat(60))
     return { ...gate, start }
   }
   const reviewed = ended('starter:writer', 'starter:reviewer', 'starter:writer', 'starter:reviewer', 'starter:reader')
@@ -473,10 +474,48 @@ test('the review gate counts a reviewer inside a workflow, unless something was 
   const read = ended('starter:writer', 'starter:reviewer')
   workflow(read, 'wf2')('Explore')
   assert.equal(read.hook('stop'), null)
+  // What the lead or another agent wrote was not the run's to review; a plan or a file elsewhere asks for nothing.
+  const lead = ended('starter:writer', 'starter:reviewer')
+  lead.edit('src/b.js', 'b\n'.repeat(60))
+  assert.equal(lead.hook('stop')?.decision, 'block')
+  const other = ended('starter:writer', 'starter:reviewer')
+  other.call('Agent', { subagent_type: 'starter:writer', description: 'build', prompt: 'p' })
+  assert.equal(other.hook('stop')?.decision, 'block')
+  const plan = ended('starter:writer', 'starter:reviewer')
+  plan.edit('README.md', 'x\n'.repeat(60))
+  plan.call('Write', { file_path: join(plan.root, 'elsewhere', 'b.js') })
+  plan.call('Agent', { subagent_type: 'Explore', description: 'read', prompt: 'p' })
+  assert.equal(plan.hook('stop'), null)
+  // A builder still writing after the last reviewer started was not reviewed.
+  const parallel = ended('starter:writer', 'starter:reviewer')
+  const late = new Date(Date.now() + 60_000)
+  writeFileSync(join(parallel.root, 'wf', 'agent-1.jsonl'), '')
+  utimesSync(join(parallel.root, 'wf', 'agent-1.jsonl'), late, late)
+  assert.equal(parallel.hook('stop')?.decision, 'block')
+  // An agent record cut short by a crash counts as an agent that can edit, and does not silence the gate.
+  for (const text of ['', 'null']) {
+    const broken = ended('starter:reviewer', 'starter:writer')
+    writeFileSync(join(broken.root, 'wf', 'agent-2.meta.json'), text)
+    const at = new Date(Date.now() + 60_000)
+    utimesSync(join(broken.root, 'wf', 'agent-2.meta.json'), at, at)
+    assert.equal(broken.hook('stop')?.decision, 'block', `meta.json ${JSON.stringify(text)}`)
+  }
   // A run whose folder is gone is no review, and does not break the gate.
   const gone = ended('starter:reviewer')
   rmSync(join(gone.root, 'wf'), { recursive: true })
   assert.equal(gone.hook('stop').decision, 'block')
+})
+
+test('an ask the user interrupted is not answered by another hook in a later turn', () => {
+  const { hook, edit, call } = gateRepo()
+  hook('start')
+  edit('src/a.js', 'a\n'.repeat(60))
+  assert.equal(hook('stop').decision, 'block')
+  // The user pressed Esc. In the next turn a workflow runs, and another plugin's hook blocks.
+  call('Workflow', { script: 'x' })
+  assert.equal(hook('stop', running('workflow')), null)
+  assert.equal(hook('stop', { stop_hook_active: true, ...running('workflow') }), null)
+  assert.equal(hook('stop')?.decision, 'block')
 })
 
 test('another hook\'s block is not an answer to the review gate', () => {
@@ -680,6 +719,11 @@ test('multi-harness/RC03 the codex gate counts a reviewer subagent as a review a
   assert.equal(blocked.decision, 'block')
   assert.match(blocked.reason, /`reviewer` subagent/)
   assert.doesNotMatch(blocked.reason, /code-review|Skill tool/)
+  // The wait for background work is Claude's.
+  g = codexGate()
+  g.hook('start')
+  g.write('src/b.js', 51)
+  assert.equal(g.hook('stop', running('subagent'))?.decision, 'block')
   // docs and tests are not counted.
   g = codexGate()
   g.hook('start')

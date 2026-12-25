@@ -20,8 +20,8 @@
 // checkout, reset, rebase in the reflog) also move the base. Any failure lets Claude stop.
 //
 // While a background subagent or workflow runs, its half-written files are not asked about: the gate waits and asks once
-// when nothing runs any more. A reviewer inside a workflow counts as a review, unless an agent that can edit started
-// after it in the same run.
+// when nothing runs any more. A reviewer inside a workflow counts as the review of what the workflow built, unless an agent
+// that can edit was still at work after it started; what the lead or another subagent wrote is still asked about.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -119,15 +119,18 @@ export function crosses(files) {
 }
 
 // What the transcript holds from line `from` on: a review (the Skill tool calling code-review, the reviewer subagent,
-// or the user typing /code-review, or a workflow reviewed since `at`), and anything that can change files: a tool call, or
-// background work reporting its end. Complete lines only: a line still being written is read on the next check.
+// or the user typing /code-review), whether the workflows since `at` were reviewed, anything that can change files (a tool
+// call, or background work reporting its end), the files this session's own calls wrote, and whether it started a subagent
+// that can edit. Complete lines only: a line still being written is read on the next check.
 export function scanTranscript(transcriptPath, from, at = Infinity) {
   if (!transcriptPath || !existsSync(transcriptPath)) {
-    return { reviewed: false, edited: true, lines: from }
+    return { reviewed: false, workflowReviewed: false, edited: true, written: [], delegated: false, lines: from }
   }
   const lines = readFileSync(transcriptPath, 'utf8').split('\n').slice(0, -1)
-  let reviewed = workflowsReviewed(lines, at)
+  let reviewed = false
   let edited = false
+  let delegated = false
+  const written = []
   for (const line of lines.slice(from)) {
     edited ||= line.includes('<task-notification>')
     if (!line.includes('tool_use') && !line.includes('code-review')) {
@@ -144,6 +147,11 @@ export function scanTranscript(transcriptPath, from, at = Infinity) {
           reviewed ||= (block.name === 'Skill' && REVIEW_CALL.test(String(block.input?.skill ?? ''))) ||
             (block.name === 'Agent' && REVIEWER_AGENT.test(String(block.input?.subagent_type ?? '')))
           edited ||= EDIT_TOOLS.has(block.name)
+          delegated ||= block.name === 'Agent' && !READING_AGENT.test(String(block.input?.subagent_type ?? ''))
+          const path = block.input?.file_path ?? block.input?.notebook_path
+          if (EDIT_TOOLS.has(block.name) && path) {
+            written.push(String(path).replaceAll('\\', '/').toLowerCase())
+          }
         }
       } else if (entry.type === 'user') {
         reviewed ||= /<command-name>\/code-review<\/command-name>/.test(typeof content === 'string' ? content : JSON.stringify(content))
@@ -152,12 +160,12 @@ export function scanTranscript(transcriptPath, from, at = Infinity) {
       // Not JSON: skip it.
     }
   }
-  return { reviewed, edited, lines: lines.length }
+  return { reviewed, workflowReviewed: workflowsReviewed(lines, at), edited, written, delegated, lines: lines.length }
 }
 
-// Whether the workflow runs that started agents since `at` were all reviewed: in each, a reviewer started after the last agent that
-// can edit. Claude Code writes an agent's meta.json into the run's folder when the agent starts; the launch may be long
-// before `from`, so every line is looked at.
+// Whether the workflow runs that started agents since `at` were all reviewed: in each, a reviewer started after the last agent
+// that can edit was done. Claude Code writes an agent's meta.json into the run's folder when the agent starts, and its
+// transcript, agent-<id>.jsonl, until it ends. The launch may be long before `from`, so every line is looked at.
 function workflowsReviewed(lines, at) {
   const dirs = new Set()
   for (const line of lines) {
@@ -174,10 +182,23 @@ function workflowsReviewed(lines, at) {
     .filter(name => name.endsWith('.meta.json'))
     .map(name => ({ path: join(dir, name), started: statSync(join(dir, name)).mtimeMs }))
     .filter(agent => agent.started > at)
-    .sort((a, b) => b.started - a.started)
-    .map(agent => String(JSON.parse(readFileSync(agent.path, 'utf8')).agentType))
-    .find(type => !READING_AGENT.test(type))).filter(Boolean)
+    .map(({ path, started }) => {
+      const type = agentType(path)
+      const log = path.replace(/\.meta\.json$/, '.jsonl')
+      return { type, time: REVIEWER_AGENT.test(type) || !existsSync(log) ? started : Math.max(started, statSync(log).mtimeMs) }
+    })
+    .sort((a, b) => b.time - a.time)
+    .find(agent => !READING_AGENT.test(agent.type))?.type).filter(Boolean)
   return last.length > 0 && last.every(type => REVIEWER_AGENT.test(type))
+}
+
+// A record cut short by a crash is an agent that may have edited.
+function agentType(path) {
+  try {
+    return String(JSON.parse(readFileSync(path, 'utf8')).agentType)
+  } catch {
+    return 'unknown'
+  }
 }
 
 // Whether HEAD moved since `head` through something other than this session's own commits: a pull, merge,
@@ -294,8 +315,12 @@ function stop(input) {
     start(input, files)
     return
   }
+  if (!input.stop_hook_active) {
+    // A new turn: the user may have interrupted before the last ask was answered.
+    state.asked = false
+  }
   // Its workflows are looked at only when nothing runs any more: until then a run may still build after its last review.
-  const busy = input.background_tasks?.some(task => BACKGROUND_WORK.has(task.type)) ?? false
+  const busy = !codex && (input.background_tasks?.some(task => BACKGROUND_WORK.has(task.type)) ?? false)
   // Codex: no transcript, so any turn may have edited; a reviewer mark is the review.
   const scan = codex ? { reviewed: state.reviewed === true, edited: true, lines: 0 } : scanTranscript(input.transcript_path, state.transcriptLines, busy ? Infinity : state.at)
   const foreign = foreignMove(cwd, state.head)
@@ -304,7 +329,8 @@ function stop(input) {
   const answered = input.stop_hook_active && (codex || state.asked)
   const settled = scan.reviewed || answered || foreign
   if (!settled && busy) {
-    // Nothing is saved, so the check after the work ends sees everything from here on.
+    // The base and the transcript position stay, so the check after the work ends sees everything from here on.
+    save(files.state, state)
     return
   }
   if (!settled && !scan.edited) {
@@ -320,6 +346,12 @@ function stop(input) {
     return
   }
   const changed = changedCode(cwd, state.base, now, snapshotEnv(cwd, files))
+  // The run's reviewer read what the run built. A change the lead or another subagent made beside it is still open.
+  const own = changed.some(file => scan.written?.some(path => path.endsWith(`/${file.path.toLowerCase()}`) || path === file.path.toLowerCase()))
+  if (scan.workflowReviewed && !scan.delegated && !own) {
+    save(files.state, next)
+    return
+  }
   const size = crosses(changed)
   if (!size.over) {
     save(files.state, { ...state, transcriptLines: scan.lines })
@@ -331,10 +363,10 @@ function stop(input) {
     decision: 'block',
     reason: `agent-groundwork review gate: since the last review this session changed ${size.files} non-test file(s), ` +
       `${size.lines} line(s) (${list}). Send the change to the \`reviewer\` subagent` +
-      (codex ? '. For each ' : `, which runs code-review itself, or call the code-review skill with the Skill tool if that agent isn't ` +
+      (codex ? '. For each finding ' : `, which runs code-review itself, or call the code-review skill with the Skill tool if that agent isn't ` +
         `available (effort: the one the repository's REVIEW.md gives this change's risk tier; \`medium\` when there is no ` +
-        'REVIEW.md or the tier is unclear). For each ') +
-      'finding: reproduce it with a command or a throwaway test, then send the fix to the writer; dismiss it only with evidence (the ' +
+        'REVIEW.md or the tier is unclear). For each finding ') +
+      'that is more than a note: reproduce it with a command or a throwaway test, then send the fix to the writer; dismiss it only with evidence (the ' +
       'line you read, or a command you ran and its output); report it as unverified only if checking would take ' +
       'more than a few minutes or needs the user\'s decision. "The task\'s examples pass" and "it was like that ' +
       'before" are not evidence. If the change is only docs, a rename or formatting, if it is not risky (no network, ' +
