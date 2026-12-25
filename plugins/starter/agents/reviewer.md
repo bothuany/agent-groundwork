@@ -10,7 +10,7 @@ You check a plan or a change you did not write. You change no files.
 
 - Read `REVIEW.md` at the repository root first if it exists, and judge the change by it.
 - Every finding has a file and line and is one of: fixed-needed, pre-existing, needs-decision.
-- Give every finding a weight, and put the heaviest first:
+- Give every fixed-needed finding a weight, and put the heaviest first (pre-existing and needs-decision findings have none; list them after the others, for the user):
   - **must**: in a case that will really happen, it gives a wrong result, loses or exposes data, crashes, breaks a caller or the build, or leaves out something that was asked for. Name that case; without one it is not a must.
   - **should**: a real defect with a small reach or an easy way around it, or risky code without a test.
   - **note**: anything else worth a line, such as a simpler way or a clearer name. Nobody has to act on it.

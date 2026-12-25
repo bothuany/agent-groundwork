@@ -34,7 +34,7 @@ Since 0.6, the coordination itself runs in a workflow of Sonnet agents, so the O
 
 | Piece | Kind | What it does |
 |---|---|---|
-| **Working rules** | `SessionStart` hook, 465 words per session | Short rules: ask before assuming, check the docs, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
+| **Working rules** | `SessionStart` hook, 491 words per session | Short rules: ask before assuming, check the docs, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
 | **Review gate** | `Stop` hook, on by default | If the session changed enough code and `code-review` hasn't run, it asks Claude once to run it before stopping; a change that is not risky gets a one-line answer. It waits while a background subagent or workflow runs, and a `reviewer` inside a workflow counts as the review of what that workflow built |
 | **`cycle`** | Skill (you run it) | Runs one piece of work through gather, plan, plan review, build, code review and probe, handing off through a plan file; off unless you start it |
 | **Role agents** | `reader` (Sonnet, medium), `writer` (Sonnet, high), `reviewer` (Opus, medium) | Model and effort come from the `profile` setting (default `max`: these values) and the role fields; they are started by name and start clean |
@@ -177,9 +177,11 @@ Finding a bug isn't enough; acting on it matters. On one SWE-bench Pro task (vul
 - **Dismissed:** only with evidence, meaning the line you read or a command you ran and its output.
 - **Unverified:** only when checking takes more than a few minutes or needs your decision.
 
+"The examples pass" and "it was like that before" don't count as evidence.
+
 ### What gets repaired, and when a review ends
 
-Reviews are cheap and repairs are not. In one two-day session whose workflows repaired every finding, the reviews took about 4% of the agents' time and the repairs about 41%. The first round found 107 musts in 36 changes, the second 13 in 12, the third 3 in 12. (One person's session, not a controlled comparison.) So since 0.13.1 every finding has a weight:
+Reviews are cheap and repairs are not. In one two-day session whose workflows repaired every finding, the reviews took about 4% of the agents' time and the repairs about 41%. The first round found 107 musts in 36 changes, the second 13 in 12, the third 3 in 12. (One person's session, not a controlled comparison.) So since 0.13.1 every finding the change caused has a weight; a pre-existing one, or one that needs your decision, is listed for you and starts no round:
 
 | Weight | Meaning | Repaired |
 |---|---|---|
@@ -188,8 +190,6 @@ Reviews are cheap and repairs are not. In one two-day session whose workflows re
 | note | Anything else worth a line | Never; it is only listed |
 
 The second round looks at the repairs only. A third runs only when the second found a must, and when the third still finds one, the lead stops and asks you whether the approach is right. What stays open is listed for you. The effect of this on quality and cost isn't measured yet.
-
-"The examples pass" and "it was like that before" don't count as evidence.
 
 ### Fan-out, as a workflow (removed in 0.10)
 
@@ -379,7 +379,7 @@ The rules were rewritten in 0.10 too; the review-gate and rule-following numbers
 
 | | In every session |
 |---|---|
-| Rules, injected at session start | 465 words (`wc -w` of `rules.md`); roughly 620 tokens, an estimate, not counted with a tokenizer |
+| Rules, injected at session start | 491 words (`wc -w` of `rules.md`); roughly 650 tokens, an estimate, not counted with a tokenizer |
 | The role agents' descriptions and `visual-plan`'s description | not measured |
 | Other hooks (session check, review gate) | 0, until the gate blocks |
 | `setup`, `cycle`, `clean-worktrees`, `monthly-review` | 0 (user-only skills) |
@@ -403,7 +403,7 @@ The rules were rewritten in 0.10 too; the review-gate and rule-following numbers
 - **Gate cost on big repos.** Each check runs `git add -A` into a private index and object store, skipping untracked files over 2MB, so many untracked files or Git LFS clean filters still slow it down. Turn it off with `/starter:setup` or the env setting above.
 - **A plan is only as good as its checks.** The plan review looks at whether each check can run and tests its item; it cannot know that a passing check means the work is right. Likewise `plan-check.mjs` only finds that a file names each rule card; that the test fails without the rule is the writer's red-first run and the code review's to see.
 - **A user-only skill's text and a compaction.** Whether `/starter:cycle`'s text survives a context compaction is unverified. Resuming with `/starter:cycle` and re-reading the plan file at every phase are the guard.
-- **The gate cannot tell what a shell command wrote.** When a workflow with a `reviewer` ran and the lead changed code beside it through Bash only, the gate takes that change as reviewed.
+- **The gate cannot tell what a shell command wrote.** When a workflow with a `reviewer` ran and the lead changed code beside it through Bash only, the gate takes that change as reviewed. The same goes for a subagent that was already running or was continued, for the lead's edits from before an ask you interrupted, and for a builder that finished before the workflow stopped short of its own review.
 - **The gate does not see a review that continues.** It counts a review when the `reviewer` is started or `code-review` is called. A second review round sent to the same reviewer (continuing that agent, as the cycle does) is not seen, so the gate may ask once more; Claude answers in one line that the review is running.
 - **Removed skills.** `/starter:fan-out` and `/starter:diff-walkthrough` are gone in 0.10 for anyone who used them.
 

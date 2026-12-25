@@ -366,7 +366,7 @@ function stop(input) {
       (codex ? '. For each finding ' : `, which runs code-review itself, or call the code-review skill with the Skill tool if that agent isn't ` +
         `available (effort: the one the repository's REVIEW.md gives this change's risk tier; \`medium\` when there is no ` +
         'REVIEW.md or the tier is unclear). For each finding ') +
-      'that is more than a note: reproduce it with a command or a throwaway test, then send the fix to the writer; dismiss it only with evidence (the ' +
+      'that is more than a note (after the first review of a change, only the musts): reproduce it with a command or a throwaway test, then send the fix to the writer; dismiss it only with evidence (the ' +
       'line you read, or a command you ran and its output); report it as unverified only if checking would take ' +
       'more than a few minutes or needs the user\'s decision. "The task\'s examples pass" and "it was like that ' +
       'before" are not evidence. If the change is only docs, a rename or formatting, if it is not risky (no network, ' +
