@@ -74,8 +74,8 @@ The cycle is off by default. You start it for one piece of work with `/starter:c
 
 Two things work in every session, with no cycle started:
 
-- **The rules**, about 410 words injected at session start: ask before assuming, check the docs, delegate wide reading to `reader`, and verify before saying done. A failing test or command comes before a bug fix, every review finding needs evidence, and after three review rounds on one change the lead asks you whether the approach is right. [Read them](plugins/starter/rules.md).
-- **The review gate**, a `Stop` hook. If the session changed enough code and no review ran, it asks for one, once. When the change is not risky (no network, permissions or stored data), Claude says so in one line and stops. While a background subagent or workflow runs, it waits and asks once at the end; a `reviewer` inside a workflow counts as the review.
+- **The rules**, about 465 words injected at session start: ask before assuming, check the docs, delegate wide reading to `reader`, and verify before saying done. A failing test or command comes before a bug fix, every review finding needs evidence and a weight (must, should or note), later rounds repair only the musts, and when the third round still finds one the lead asks you whether the approach is right. [Read them](plugins/starter/rules.md).
+- **The review gate**, a `Stop` hook. If the session changed enough code and no review ran, it asks for one, once. When the change is not risky (no network, permissions or stored data), Claude says so in one line and stops. While a background subagent or workflow runs, it waits and asks once at the end; a `reviewer` inside a workflow counts as the review of what that workflow built.
 
 ## What's inside
 

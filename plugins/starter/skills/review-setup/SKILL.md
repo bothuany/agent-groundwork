@@ -23,7 +23,7 @@ A review reads this file first, so keep it under about 40 lines. It says what a 
 2. **Risk tiers.** High: paths and kinds of change that get a deep review and a person who reads it. Medium: the default. Low: what needs no more than the automated checks. Set by the change, not by who wrote it.
 3. **Skip.** Generated, vendored and mirrored paths.
 4. **Don't report.** What CI, hooks or tests already enforce; style nits beyond a small cap.
-5. **How to report.** A file and line for every finding, never a guess from a name; bugs the change didn't introduce marked pre-existing; a summary that starts with a count and says plainly when there is nothing to fix.
+5. **How to report.** A file and line for every finding, never a guess from a name; a weight for every finding (must, should or note), with what counts as a must in this project; bugs the change didn't introduce marked pre-existing; a summary that starts with a count per weight and says plainly when there is nothing to fix.
 
 Put a fact in the draft only if you saw it in the repository. Where the reading didn't settle something (which paths are high risk, say), ask the user with AskUserQuestion, at most 2 questions per call, instead of guessing.
 

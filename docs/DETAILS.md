@@ -34,8 +34,8 @@ Since 0.6, the coordination itself runs in a workflow of Sonnet agents, so the O
 
 | Piece | Kind | What it does |
 |---|---|---|
-| **Working rules** | `SessionStart` hook, 410 words per session | Short rules: ask before assuming, check the docs, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
-| **Review gate** | `Stop` hook, on by default | If the session changed enough code and `code-review` hasn't run, it asks Claude once to run it before stopping; a change that is not risky gets a one-line answer. It waits while a background subagent or workflow runs, and a `reviewer` that started after a workflow's last editing agent counts as the review |
+| **Working rules** | `SessionStart` hook, 465 words per session | Short rules: ask before assuming, check the docs, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
+| **Review gate** | `Stop` hook, on by default | If the session changed enough code and `code-review` hasn't run, it asks Claude once to run it before stopping; a change that is not risky gets a one-line answer. It waits while a background subagent or workflow runs, and a `reviewer` inside a workflow counts as the review of what that workflow built |
 | **`cycle`** | Skill (you run it) | Runs one piece of work through gather, plan, plan review, build, code review and probe, handing off through a plan file; off unless you start it |
 | **Role agents** | `reader` (Sonnet, medium), `writer` (Sonnet, high), `reviewer` (Opus, medium) | Model and effort come from the `profile` setting (default `max`: these values) and the role fields; they are started by name and start clean |
 | **`/phase`** | Mod command and pane | Shows the main session (model, effort, session age, context, rate limits, current tool) and, during a cycle, its phase, the running agent and the plan's finished items. It opens by itself when a cycle's plan file is first written, and in a later session if it was open, `/phase` opens and closes it, and a pane you closed stays closed for that plan |
@@ -86,7 +86,7 @@ To turn the gate off for every session, add this to `~/.claude/settings.json`:
 - **Ask before assuming.** If a request is ambiguous in a way that changes the result, ask, at most 4 questions with a recommended option first. Don't ask what you can look up.
 - **Check the docs, not memory.** Look up a third-party API before writing against it (context7, or the official docs), and say which version you checked.
 - **Delegate wide reading.** Reading across about 10 or more files goes to `reader`, which returns conclusions, not file dumps. Work that must start clean goes to a named role, never to a fork.
-- **Verify before you say done.** Run the project's tests, type check and lint, and report failures word for word. Get a failing test or command before you fix a bug. Send risky changes (network, permissions, stored data) to the `reviewer`; a change that is not risky needs the project's checks and one line saying so. Every finding needs evidence, a finding that is one of a class is fixed in every instance, and after three review rounds on one change the lead asks you whether the approach is right. Say plainly what wasn't verified.
+- **Verify before you say done.** Run the project's tests, type check and lint, and report failures word for word. Get a failing test or command before you fix a bug. Send risky changes (network, permissions, stored data) to the `reviewer`; a change that is not risky needs the project's checks and one line saying so. Every finding needs evidence, a finding that is one of a class is fixed in every instance, and findings carry a weight that decides [what is repaired and when the review ends](#what-gets-repaired-and-when-a-review-ends). Say plainly what wasn't verified.
 
 ### The cycle
 
@@ -100,7 +100,7 @@ To turn the gate off for every session, add this to `~/.claude/settings.json`:
 | plan | lead | Write the plan file: why, decisions, the business rules as cards under `## Rules`, items, each with a check, and a `## Probe` section saying how the change will be run for real and what it should return, taken from `PROBE.md` when the project has one |
 | plan-review | `reviewer` | One pass: every rule card has a source that exists and examples on both sides of each boundary, every item has a check that can run and tests the item, `## Probe` runs the change itself rather than a stand-in, the plan agrees with the code it names, nothing the goal needs is missing. The lead settles the findings, then waits for your approval |
 | build | `writer` | Writes each P0/P1 rule's test first and sees it fail, then builds the items in order from the plan file, ticking each after its check passes; then the lead reruns every check with `scripts/plan-check.mjs` and sends a failure back to the writer |
-| code-review | `reviewer` | Reviews the diff against the plan and `REVIEW.md`; findings go back to the writer that built the change |
+| code-review | `reviewer` | Reviews the diff against the plan and `REVIEW.md`; musts and shoulds go back to the writer that built the change, after the first round only musts ([the rounds](#what-gets-repaired-and-when-a-review-ends)) |
 | probe | lead | Runs the change for real as `## Probe` says and logs the command and its result (or logs `not run live` with the reason and tells you), then reruns every check; for a high-risk change the reviewer also tries to break it |
 
 The plan file is `docs/plans/<slug>.md`, at most about 150 lines. The skill, the writer and the `/phase` pane read it by one contract:
@@ -151,6 +151,7 @@ The rules ask for an independent `code-review` of risky code (until 0.9.5: of an
 flowchart LR
     A[Session start] -->|snapshot the tree| B[Claude works]
     B --> C{Stop}
+    C -->|a subagent or workflow still runs| W[Wait, let it stop]
     C -->|code-review ran| D[Move the base, let it stop]
     C -->|under threshold| D
     C -->|over threshold, no review| E[Ask once: run code-review]
@@ -164,7 +165,8 @@ flowchart LR
   - lockfiles and build output (`package-lock.json`, `*.lock`, `go.sum`, `dist/`, `build/`, `*.min.*`, snapshots);
   - pure renames and whitespace-only changes;
   - anything under `.claude/`.
-- **What counts as a review:** Claude calling `code-review`, or you typing `/code-review`. Other review commands, such as `/ponytail-review`, don't.
+- **It waits for background work.** While a background subagent or workflow runs, its files are half-written, so the gate says nothing and asks once when nothing runs any more. It reads `background_tasks` from the Stop hook's input; a Claude Code version that doesn't send it is asked as before. In one two-day session with background workflows, 46 of 48 asks had come while such work was running.
+- **What counts as a review:** Claude calling `code-review`, a `reviewer` subagent, or you typing `/code-review`. A `reviewer` inside a workflow counts too, for what that workflow built: not when an agent that can edit was still at work after it started, and not when the lead or another subagent also changed code. Other review commands, such as `/ponytail-review`, don't.
 - **It asks once per change set.** After a review, or a one-line answer such as "docs only" or "not my change", the base moves forward, so follow-up fixes don't trigger another round.
 - **It ignores what isn't the session's work:** pulls, merges, resets, checkouts to another commit, turns with no file-changing tool call, and whatever was already in the tree when it first saw the session. Creating a branch doesn't count, so Claude's own work is still asked about after it branches.
 - **It costs little and fails silent.** It adds no context unless it blocks, it keeps its own git index and object store and never writes into your `.git`, it skips untracked files over 2MB, and any error lets Claude stop.
@@ -174,6 +176,18 @@ Finding a bug isn't enough; acting on it matters. On one SWE-bench Pro task (vul
 - **Confirmed:** reproduce it with a command or a throwaway test, then fix it.
 - **Dismissed:** only with evidence, meaning the line you read or a command you ran and its output.
 - **Unverified:** only when checking takes more than a few minutes or needs your decision.
+
+### What gets repaired, and when a review ends
+
+Reviews are cheap and repairs are not. In one two-day session whose workflows repaired every finding, the reviews took about 4% of the agents' time and the repairs about 41%. The first round found 107 musts in 36 changes, the second 13 in 12, the third 3 in 12. (One person's session, not a controlled comparison.) So since 0.13.1 every finding has a weight:
+
+| Weight | Meaning | Repaired |
+|---|---|---|
+| must | In a case that will really happen: a wrong result, lost or exposed data, a crash, a broken caller or build, something asked for that is missing | In every round |
+| should | A real defect with a small reach or an easy way around it, or risky code without a test | After the first round only |
+| note | Anything else worth a line | Never; it is only listed |
+
+The second round looks at the repairs only. A third runs only when the second found a must, and when the third still finds one, the lead stops and asks you whether the approach is right. What stays open is listed for you. The effect of this on quality and cost isn't measured yet.
 
 "The examples pass" and "it was like that before" don't count as evidence.
 
@@ -365,7 +379,7 @@ The rules were rewritten in 0.10 too; the review-gate and rule-following numbers
 
 | | In every session |
 |---|---|
-| Rules, injected at session start | 410 words (`wc -w` of `rules.md`); roughly 550 tokens, an estimate, not counted with a tokenizer |
+| Rules, injected at session start | 465 words (`wc -w` of `rules.md`); roughly 620 tokens, an estimate, not counted with a tokenizer |
 | The role agents' descriptions and `visual-plan`'s description | not measured |
 | Other hooks (session check, review gate) | 0, until the gate blocks |
 | `setup`, `cycle`, `clean-worktrees`, `monthly-review` | 0 (user-only skills) |
@@ -389,6 +403,7 @@ The rules were rewritten in 0.10 too; the review-gate and rule-following numbers
 - **Gate cost on big repos.** Each check runs `git add -A` into a private index and object store, skipping untracked files over 2MB, so many untracked files or Git LFS clean filters still slow it down. Turn it off with `/starter:setup` or the env setting above.
 - **A plan is only as good as its checks.** The plan review looks at whether each check can run and tests its item; it cannot know that a passing check means the work is right. Likewise `plan-check.mjs` only finds that a file names each rule card; that the test fails without the rule is the writer's red-first run and the code review's to see.
 - **A user-only skill's text and a compaction.** Whether `/starter:cycle`'s text survives a context compaction is unverified. Resuming with `/starter:cycle` and re-reading the plan file at every phase are the guard.
+- **The gate cannot tell what a shell command wrote.** When a workflow with a `reviewer` ran and the lead changed code beside it through Bash only, the gate takes that change as reviewed.
 - **The gate does not see a review that continues.** It counts a review when the `reviewer` is started or `code-review` is called. A second review round sent to the same reviewer (continuing that agent, as the cycle does) is not seen, so the gate may ask once more; Claude answers in one line that the review is running.
 - **Removed skills.** `/starter:fan-out` and `/starter:diff-walkthrough` are gone in 0.10 for anyone who used them.
 
