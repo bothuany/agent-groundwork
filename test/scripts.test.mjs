@@ -1,6 +1,6 @@
 // Regression tests for the starter's scripts, run in throwaway repositories and config dirs: `node --test test/scripts.test.mjs`.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -304,14 +304,14 @@ function gateRepo() {
     const result = spawnSync(process.execPath, [join(scripts, 'review-gate.mjs'), event], { cwd: repo, input, encoding: 'utf8', env: { ...process.env, ...env, ...more } })
     return result.stdout.trim() ? JSON.parse(result.stdout) : null
   }
-  const call = (name, input) => writeFileSync(transcript, readFileSync(transcript, 'utf8') +
-    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } }) + '\n')
+  const line = entry => writeFileSync(transcript, readFileSync(transcript, 'utf8') + JSON.stringify(entry) + '\n')
+  const call = (name, input) => line({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } })
   const edit = (file, text) => {
     writeFileSync(join(repo, file), text)
     call('Write', { file_path: file })
   }
   const review = () => call('Skill', { skill: 'code-review', args: 'medium' })
-  return { root, repo, env, hook, edit, review, call }
+  return { root, repo, env, hook, edit, review, call, line }
 }
 
 test('the review gate lets small changes, tests, docs and one-line wiring through', () => {
@@ -385,6 +385,106 @@ test('the review gate does not ask again after a one-line answer with no tool ca
   // The next turn touches a file but changes nothing new: the same change set must not be asked about again.
   edit('src/a.js', 'a\n'.repeat(20))
   assert.equal(hook('stop'), null)
+})
+
+// A Workflow run as Claude Code records it: the launch in the transcript, one meta.json per agent written when it starts.
+function workflow(gate, name) {
+  const dir = join(gate.root, name)
+  mkdirSync(dir)
+  gate.call('Workflow', { script: 'x' })
+  gate.line({ type: 'user', message: { content: [] }, toolUseResult: { status: 'async_launched', taskType: 'local_workflow', transcriptDir: dir } })
+  let n = 0
+  return agentType => {
+    const file = join(dir, `agent-${++n}.meta.json`)
+    writeFileSync(file, JSON.stringify({ agentType }))
+    const at = new Date(Date.now() + n * 1000)
+    utimesSync(file, at, at)
+  }
+}
+const running = type => ({ background_tasks: [{ id: 't1', type, status: 'running', description: 'x' }] })
+
+test('the review gate waits for background agents and workflows, then asks once', () => {
+  for (const type of ['subagent', 'workflow']) {
+    const { hook, edit } = gateRepo()
+    hook('start')
+    edit('src/a.js', 'a\n'.repeat(60))
+    assert.equal(hook('stop', running(type)), null, type)
+    // Another plugin's Stop hook blocked: that is no answer to this gate, so the base must not move.
+    assert.equal(hook('stop', { stop_hook_active: true, ...running(type) }), null, type)
+    // The turn that reports the end makes no tool call.
+    assert.equal(hook('stop', { background_tasks: [] }).decision, 'block', type)
+    assert.equal(hook('stop', { stop_hook_active: true }), null, type)
+    assert.equal(hook('stop'), null, type)
+  }
+  // A dev server or a monitor changes no files and may never end.
+  for (const type of ['shell', 'monitor']) {
+    const { hook, edit } = gateRepo()
+    hook('start')
+    edit('src/a.js', 'a\n'.repeat(60))
+    assert.equal(hook('stop', running(type)).decision, 'block', type)
+  }
+})
+
+test('the review gate asks about background work that ends after a review of something else', () => {
+  const gate = gateRepo()
+  const { repo, hook, edit, review } = gate
+  hook('start')
+  workflow(gate, 'wf')('starter:writer')
+  edit('src/a.js', 'a\n'.repeat(60))
+  review()
+  assert.equal(hook('stop', running('workflow')), null)
+  writeFileSync(join(repo, 'src', 'b.js'), 'b\n'.repeat(60))
+  gate.line({ type: 'user', message: { content: '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>' } })
+  const blocked = hook('stop')
+  assert.equal(blocked?.decision, 'block')
+  assert.match(blocked.reason, /1 non-test file/)
+})
+
+test('the review gate counts a reviewer inside a workflow, unless something was built after it', () => {
+  const ended = (...agents) => {
+    const gate = gateRepo()
+    gate.hook('start')
+    const start = workflow(gate, 'wf')
+    agents.forEach(start)
+    gate.edit('src/a.js', 'a\n'.repeat(60))
+    return { ...gate, start }
+  }
+  const reviewed = ended('starter:writer', 'starter:reviewer', 'starter:writer', 'starter:reviewer', 'starter:reader')
+  assert.equal(reviewed.hook('stop'), null)
+  // The same run is no review of what changes next.
+  const old = new Date(Date.now() - 60_000)
+  for (let n = 1; n <= 5; n++) {
+    utimesSync(join(reviewed.root, 'wf', `agent-${n}.meta.json`), old, old)
+  }
+  reviewed.edit('src/b.js', 'b\n'.repeat(60))
+  assert.equal(reviewed.hook('stop').decision, 'block')
+  assert.equal(ended('starter:writer').hook('stop').decision, 'block')
+  assert.equal(ended('starter:reviewer', 'starter:writer').hook('stop').decision, 'block')
+  // Two runs: the second was not reviewed.
+  const two = ended('starter:writer', 'starter:reviewer')
+  workflow(two, 'wf2')('workflow-subagent')
+  assert.equal(two.hook('stop').decision, 'block')
+  // A run still going is not reviewed yet, even while its reviewer is the last agent it started.
+  const going = ended('starter:writer', 'starter:reviewer')
+  assert.equal(going.hook('stop', running('workflow')), null)
+  going.start('starter:writer')
+  assert.equal(going.hook('stop')?.decision, 'block')
+  // A run that only read needs no review.
+  const read = ended('starter:writer', 'starter:reviewer')
+  workflow(read, 'wf2')('Explore')
+  assert.equal(read.hook('stop'), null)
+  // A run whose folder is gone is no review, and does not break the gate.
+  const gone = ended('starter:reviewer')
+  rmSync(join(gone.root, 'wf'), { recursive: true })
+  assert.equal(gone.hook('stop').decision, 'block')
+})
+
+test('another hook\'s block is not an answer to the review gate', () => {
+  const { hook, edit } = gateRepo()
+  hook('start')
+  edit('src/a.js', 'a\n'.repeat(60))
+  assert.equal(hook('stop', { stop_hook_active: true }).decision, 'block')
+  assert.equal(hook('stop', { stop_hook_active: true }), null)
 })
 
 test('the review gate counts committed changes and more than 50 lines in one file', () => {

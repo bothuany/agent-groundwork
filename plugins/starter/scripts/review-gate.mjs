@@ -18,6 +18,10 @@
 // Each change set is gated once: after a review, or after Claude answered the gate
 // without one, the base moves to the current state. Changes that came from outside the session (pull, merge,
 // checkout, reset, rebase in the reflog) also move the base. Any failure lets Claude stop.
+//
+// While a background subagent or workflow runs, its half-written files are not asked about: the gate waits and asks once
+// when nothing runs any more. A reviewer inside a workflow counts as a review, unless an agent that can edit started
+// after it in the same run.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,8 +42,11 @@ const GENERATED_PATH = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock
 const MAX_UNTRACKED_BYTES = 2 * 1024 * 1024
 const REVIEW_CALL = /code-review/
 const REVIEWER_AGENT = /(^|:)reviewer$/
-// Agent: the lead delegates its edits, so a subagent call can change files too.
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Agent'])
+const READING_AGENT = /(^|:)(reader|Explore|Plan)$/
+// Agent, Workflow: the lead delegates its edits, so these calls can change files too.
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Agent', 'Workflow'])
+// Entries of the Stop input's background_tasks that can change files and end by themselves (a dev server may never end).
+const BACKGROUND_WORK = new Set(['subagent', 'workflow'])
 const FOREIGN_REFLOG = /^(pull|merge|checkout|reset|rebase|cherry-pick|am)\b/
 
 function git(cwd, args, env, input) {
@@ -112,16 +119,17 @@ export function crosses(files) {
 }
 
 // What the transcript holds from line `from` on: a review (the Skill tool calling code-review, the reviewer subagent,
-// or the user typing /code-review), and any tool call that can change files. Complete lines only: a line still being written is read
-// on the next check.
-export function scanTranscript(transcriptPath, from) {
+// or the user typing /code-review, or a workflow reviewed since `at`), and anything that can change files: a tool call, or
+// background work reporting its end. Complete lines only: a line still being written is read on the next check.
+export function scanTranscript(transcriptPath, from, at = Infinity) {
   if (!transcriptPath || !existsSync(transcriptPath)) {
     return { reviewed: false, edited: true, lines: from }
   }
   const lines = readFileSync(transcriptPath, 'utf8').split('\n').slice(0, -1)
-  let reviewed = false
+  let reviewed = workflowsReviewed(lines, at)
   let edited = false
   for (const line of lines.slice(from)) {
+    edited ||= line.includes('<task-notification>')
     if (!line.includes('tool_use') && !line.includes('code-review')) {
       continue
     }
@@ -145,6 +153,31 @@ export function scanTranscript(transcriptPath, from) {
     }
   }
   return { reviewed, edited, lines: lines.length }
+}
+
+// Whether the workflow runs that started agents since `at` were all reviewed: in each, a reviewer started after the last agent that
+// can edit. Claude Code writes an agent's meta.json into the run's folder when the agent starts; the launch may be long
+// before `from`, so every line is looked at.
+function workflowsReviewed(lines, at) {
+  const dirs = new Set()
+  for (const line of lines) {
+    if (line.includes('"transcriptDir"')) {
+      try {
+        dirs.add(JSON.parse(line).toolUseResult?.transcriptDir)
+      } catch {
+        // Not JSON: skip it.
+      }
+    }
+  }
+  // Per run, the last agent that reviewed or could edit; a run that only read has none.
+  const last = [...dirs].filter(dir => dir && existsSync(dir)).map(dir => readdirSync(dir)
+    .filter(name => name.endsWith('.meta.json'))
+    .map(name => ({ path: join(dir, name), started: statSync(join(dir, name)).mtimeMs }))
+    .filter(agent => agent.started > at)
+    .sort((a, b) => b.started - a.started)
+    .map(agent => String(JSON.parse(readFileSync(agent.path, 'utf8')).agentType))
+    .find(type => !READING_AGENT.test(type))).filter(Boolean)
+  return last.length > 0 && last.every(type => REVIEWER_AGENT.test(type))
 }
 
 // Whether HEAD moved since `head` through something other than this session's own commits: a pull, merge,
@@ -231,7 +264,7 @@ function start(input, files = sessionFiles(input.session_id), transcriptLines = 
   prune(files.dir)
   rmSync(files.index, { force: true })
   rmSync(files.objects, { force: true, recursive: true })
-  save(files.state, { base: snapshot(cwd, files), head: headOf(cwd), transcriptLines })
+  save(files.state, { base: snapshot(cwd, files), head: headOf(cwd), transcriptLines, at: Date.now() })
 }
 
 // SubagentStart (Codex): a reviewer subagent is a review. Anything else changes nothing.
@@ -261,18 +294,28 @@ function stop(input) {
     start(input, files)
     return
   }
+  // Its workflows are looked at only when nothing runs any more: until then a run may still build after its last review.
+  const busy = input.background_tasks?.some(task => BACKGROUND_WORK.has(task.type)) ?? false
   // Codex: no transcript, so any turn may have edited; a reviewer mark is the review.
-  const scan = codex ? { reviewed: state.reviewed === true, edited: true, lines: 0 } : scanTranscript(input.transcript_path, state.transcriptLines)
+  const scan = codex ? { reviewed: state.reviewed === true, edited: true, lines: 0 } : scanTranscript(input.transcript_path, state.transcriptLines, busy ? Infinity : state.at)
   const foreign = foreignMove(cwd, state.head)
-  if (!scan.reviewed && !scan.edited && !foreign && !input.stop_hook_active) {
+  // stop_hook_active is also set when another plugin's Stop hook blocked: only a stop after this gate asked answers it.
+  // Codex: any such stop does (multi-harness/RC03).
+  const answered = input.stop_hook_active && (codex || state.asked)
+  const settled = scan.reviewed || answered || foreign
+  if (!settled && busy) {
+    // Nothing is saved, so the check after the work ends sees everything from here on.
+    return
+  }
+  if (!settled && !scan.edited) {
     // Nothing since the last check could have changed files: skip the snapshot.
     save(files.state, { ...state, transcriptLines: scan.lines })
     return
   }
   const now = snapshot(cwd, files)
-  const next = { base: now, head: headOf(cwd), transcriptLines: scan.lines, ...(codex && { reviewed: false }) }
+  const next = { base: now, head: headOf(cwd), transcriptLines: scan.lines, at: Date.now(), ...(codex && { reviewed: false }) }
   // Reviewed, answered the gate already, or the change came from outside the session: this state is the new base.
-  if (scan.reviewed || input.stop_hook_active || foreign) {
+  if (settled) {
     save(files.state, next)
     return
   }
@@ -282,7 +325,7 @@ function stop(input) {
     save(files.state, { ...state, transcriptLines: scan.lines })
     return
   }
-  save(files.state, { ...state, transcriptLines: scan.lines })
+  save(files.state, { ...state, transcriptLines: scan.lines, asked: true })
   const list = changed.slice(0, 8).map(f => f.path).join(', ') + (changed.length > 8 ? ', ...' : '')
   console.log(JSON.stringify({
     decision: 'block',

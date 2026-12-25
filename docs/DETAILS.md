@@ -35,7 +35,7 @@ Since 0.6, the coordination itself runs in a workflow of Sonnet agents, so the O
 | Piece | Kind | What it does |
 |---|---|---|
 | **Working rules** | `SessionStart` hook, 410 words per session | Short rules: ask before assuming, check the docs, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
-| **Review gate** | `Stop` hook, on by default | If the session changed enough code and `code-review` hasn't run, it asks Claude once to run it before stopping; a change that is not risky gets a one-line answer |
+| **Review gate** | `Stop` hook, on by default | If the session changed enough code and `code-review` hasn't run, it asks Claude once to run it before stopping; a change that is not risky gets a one-line answer. It waits while a background subagent or workflow runs, and a `reviewer` that started after a workflow's last editing agent counts as the review |
 | **`cycle`** | Skill (you run it) | Runs one piece of work through gather, plan, plan review, build, code review and probe, handing off through a plan file; off unless you start it |
 | **Role agents** | `reader` (Sonnet, medium), `writer` (Sonnet, high), `reviewer` (Opus, medium) | Model and effort come from the `profile` setting (default `max`: these values) and the role fields; they are started by name and start clean |
 | **`/phase`** | Mod command and pane | Shows the main session (model, effort, session age, context, rate limits, current tool) and, during a cycle, its phase, the running agent and the plan's finished items. It opens by itself when a cycle's plan file is first written, and in a later session if it was open, `/phase` opens and closes it, and a pane you closed stays closed for that plan |
