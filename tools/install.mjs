@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const source = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'starter')
-const SKILLS = ['cycle', 'grill', 'probe-setup', 'review-setup', 'clean-worktrees']
+const SKILLS = ['cycle', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']
 const AGENTS = ['reader', 'writer', 'reviewer']
 const SCRIPTS = ['plan-check', 'worktrees', 'review-gate']
 const BEGIN = '<!-- agent-groundwork:begin -->'
@@ -87,6 +87,10 @@ function skillFiles(home, root) {
     // The source skills are user-invoked only: openai.yaml turns implicit invocation off in Codex, and metadata
     // opencode/autoinvoke does the same in OpenCode (the Agent Skills spec has no top-level field for it).
     files.push([join(dir, 'agents', 'openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n'])
+    const references = join(source, 'skills', name, 'references')
+    for (const file of existsSync(references) ? readdirSync(references) : []) {
+      files.push([join(dir, 'references', file), neutral(read(join(references, file)), root)])
+    }
   }
   return files
 }
