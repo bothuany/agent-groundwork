@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs every item's `check:` command of a cycle plan and prints one line: `PASS 7/7` or `FAIL 5/7: 3, 6`. When the plan has
 // P0/P1 rule cards (`## Rules`), it also looks for a file outside the plan that names each one as `<cycle>/RC<nn>` (its
-// test) and adds `· rules 2/3: RC02`: a card nothing names is a failure too.
+// test) and adds `· rules 2/3: RC02`: a card nothing names is a failure too. Items with the same command share one run.
 //
 //   node plan-check.mjs <plan>    exit 0 when all pass, 1 when any fails (an item with no check fails), 2 when nothing ran
 //
@@ -97,13 +97,23 @@ function main() {
     return 2
   }
   const failed = []
+  const ran = new Map() // command -> the first item that ran it, and whether it passed
   for (const { n, check } of plan.items) {
     if (!check) {
       failed.push(n)
       console.error(`--- ${n}: no check: line`)
       continue
     }
+    const before = ran.get(check)
+    if (before) {
+      if (!before.ok) {
+        failed.push(n)
+        console.error(`--- ${n}: same command as ${before.n}, which failed`)
+      }
+      continue
+    }
     const r = spawnSync('bash', ['-c', check], { cwd, encoding: 'utf8', maxBuffer: Infinity })
+    ran.set(check, { n, ok: r.status === 0 })
     if (r.status !== 0) {
       failed.push(n)
       console.error(`--- ${n}: exit ${r.status ?? r.error?.message}\n${`${r.stdout ?? ''}${r.stderr ?? ''}`.trim()}`)

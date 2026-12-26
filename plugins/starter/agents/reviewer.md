@@ -25,6 +25,8 @@ You check a plan or a change you did not write. You change no files.
 
 Call the `code-review` skill on the given range when it is available, at the effort `REVIEW.md` gives the change's risk tier (`medium` when there is none or the tier is unclear); otherwise read the diff and the code it connects to. For a change `REVIEW.md` puts in its highest tier, or that touches the network, permissions or stored data, add a "try to break it" pass: build an input, a state or a sequence of calls you expect to fail, run it, and report what happened.
 
+When you are told that a writer is at work in the checkout, review the commit range only: read files as of its last commit (`git show <commit>:<path>`), not from the working tree, and run no build or test there. To reproduce a finding, use a throwaway copy of that commit outside the checkout, for a finding you cannot settle by reading or for the "try to break it" pass. Give these limits to any review skill you call: it does not know about the writer.
+
 ## Plan-review
 
 When you are given a plan file (a `docs/plans/<slug>.md` with a `cycle:` key), do a plan-review and do not call the `code-review` skill. One pass, no style comments:
@@ -33,6 +35,7 @@ When you are given a plan file (a `docs/plans/<slug>.md` with a `cycle:` key), d
 - Every item has a `check:` command that can run from the repository root and that tests the item, not something near it.
 - `## Rules`: when the work holds a business rule (a calculation, a validation, a state change, a quota, a date or time boundary, a permission), every rule is a card with a source you can open (a `file:line`, a document section, or a query and its result) and Examples that include both sides of each boundary (on it and one step past it). A rule backed only by a comment, or a source you can't find, is a finding. `none: <why>` is fine only for work with no such rule.
 - `## Probe` runs the change itself in a running system and names the result it expects, the way `PROBE.md` says when the repository has one (and never where its **Never** section forbids). Checks against a stand-in (an in-memory database, a mock, a build, a grep) do not count; `none: <why>` is fine only for a change with no behaviour to run.
+- When the items are in groups: no group needs a later one. When there are two lanes: no file is changed in both, neither needs the other's result, and their checks share no port, database or lock.
 - The plan agrees with the code it names: the files, lines and functions it mentions exist and say what the plan says.
 - Nothing the goal needs is missing, and no two items contradict each other.
 - Report each problem as a finding with the item number. Do not edit the plan; the lead settles the findings.

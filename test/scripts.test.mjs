@@ -1174,6 +1174,22 @@ test('plan-check runs every check, names the failures, and runs nothing in anoth
   assert.deepEqual(run('plan-check.mjs', ['p.md'], repo), { out: 'PASS 1/1', err: '', status: 0 })
 })
 
+test('plan-check runs a command shared by several items once, across group headings', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'starter-plan-'))
+  git(repo, 'init', '-q')
+  git(repo, 'config', 'user.email', 'me@x')
+  writeFileSync(join(repo, 'p.md'), [
+    '---', 'cycle: c', 'author: me@x', 'phase: build', '---', '## Items',
+    '### Group 1: a', 'Files: src/a', '- [ ] 1. a', '  check: `echo x >> ran.txt`', '- [ ] 2. b', '  check: echo y >> bad.txt; false',
+    '### Group 2 (lane 2): b', 'Files: src/b', '- [ ] 3. c', '  check: echo x >> ran.txt', '- [ ] 4. d', '  check: echo y >> bad.txt; false',
+  ].join('\n'))
+  const r = run('plan-check.mjs', ['p.md'], repo)
+  assert.equal(r.out, 'FAIL 2/4: 2, 4')
+  assert.match(r.err, /--- 4: same command as 2, which failed/)
+  assert.equal(readFileSync(join(repo, 'ran.txt'), 'utf8'), 'x\n')
+  assert.equal(readFileSync(join(repo, 'bad.txt'), 'utf8'), 'y\n')
+})
+
 test('plan-check skips indented example fences, keeps long output, and works from outside the repo', () => {
   const root = mkdtempSync(join(tmpdir(), 'starter-plan-'))
   const repo = join(root, 'repo')
