@@ -68,6 +68,7 @@ The cycle is off by default. You start it for one piece of work with `/starter:c
 
 - **The plan file is the contract.** It holds the decisions and a list of items, each with a check, a command that passes when the item is done. The writer ticks an item only after its check passes. The lead re-reads the file at every phase, so a new session can resume with `/starter:cycle`.
 - **Roles are named, never forks.** `writer` builds from the plan file, `reviewer` reviews the plan, then the code against the plan and `REVIEW.md`, and `reader` does wide reading. By default (the `max` profile) the writer runs on Sonnet at high effort, the reviewer on Opus at medium and the reader on Sonnet at medium; the `profile` row of `/config` changes them. A fork would inherit the lead's whole context, which is what the cycle avoids.
+- **Large plans are built in groups.** With about 10 or more items, or with slow checks, the writer builds 3 or 4 items at a time and each group is reviewed while the next is written. Two writers work side by side only when their files and checks do not overlap ([how](docs/DETAILS.md#the-cycle)).
 - **Work stays on a branch.** The lead creates `cycle/<slug>` and commits there after each phase; nothing is pushed or merged unless you ask.
 
 ## Always on
