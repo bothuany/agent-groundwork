@@ -242,12 +242,18 @@ test('codex writes skills, agents, the AGENTS.md block and three hook entries', 
   const s = sandbox()
   assert.equal(s.install('codex').status, 0)
   const skills = join(s.home, '.agents', 'skills')
-  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'clean-worktrees']) {
+  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']) {
     const text = readFileSync(join(skills, `groundwork-${name}`, 'SKILL.md'), 'utf8')
     assert.match(text, new RegExp(`^---\\nname: groundwork-${name}\\ndescription: ".+"\\nmetadata:\\n  opencode/autoinvoke: false\\n---\\n`))
     assert.equal(readFileSync(join(skills, `groundwork-${name}`, 'agents', 'openai.yaml'), 'utf8'), 'policy:\n  allow_implicit_invocation: false\n')
   }
   assert.ok(!existsSync(join(skills, 'groundwork-setup')))
+  // Every file a skill links to is installed with it.
+  const linked = [...readFileSync(join(skills, 'groundwork-architecture-setup', 'SKILL.md'), 'utf8').matchAll(/\]\((references\/[^)]+)\)/g)]
+  assert.ok(linked.length)
+  for (const [, file] of linked) {
+    assert.ok(existsSync(join(skills, 'groundwork-architecture-setup', file)), file)
+  }
   const efforts = { reader: 'medium', writer: 'high', reviewer: 'medium' }
   for (const [name, effort] of Object.entries(efforts)) {
     const agent = parseToml(readFileSync(join(s.codex, 'agents', `${name}.toml`), 'utf8'))
@@ -353,7 +359,7 @@ test('opencode writes three subagents; reader and reviewer may not edit', () => 
 test('opencode skills are hidden from the model with metadata opencode/autoinvoke', () => {
   const s = sandbox()
   assert.equal(s.install('opencode').status, 0)
-  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'clean-worktrees']) {
+  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']) {
     const text = readFileSync(join(s.home, '.agents', 'skills', `groundwork-${name}`, 'SKILL.md'), 'utf8')
     const front = /^---\n([\s\S]*?)\n---\n/.exec(text)[1]
     assert.match(front, /^metadata:\n  opencode\/autoinvoke: false$/m, name)
