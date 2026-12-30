@@ -42,7 +42,7 @@ const GENERATED_PATH = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock
 const MAX_UNTRACKED_BYTES = 2 * 1024 * 1024
 const REVIEW_CALL = /code-review/
 const REVIEWER_AGENT = /(^|:)reviewer$/
-const READING_AGENT = /(^|:)(reader|Explore|Plan)$/
+const READING_AGENT = /(^|:)(reader|Explore|Plan)$|^starter:researcher$/
 // Agent, Workflow: the lead delegates its edits, so these calls can change files too.
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Agent', 'Workflow'])
 // Entries of the Stop input's background_tasks that can change files and end by themselves (a dev server may never end).

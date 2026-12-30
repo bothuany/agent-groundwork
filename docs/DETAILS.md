@@ -34,11 +34,12 @@ Since 0.6, the coordination itself runs in a workflow of Sonnet agents, so the O
 
 | Piece | Kind | What it does |
 |---|---|---|
-| **Working rules** | `SessionStart` hook, 491 words per session | Short rules: ask before assuming, check the docs, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
+| **Working rules** | `SessionStart` hook, 590 words per session | Short rules: ask before assuming, check the docs, think along, research from sources, delegate wide reading, verify before saying done ([read them](plugins/starter/rules.md)) |
 | **Review gate** | `Stop` hook, on by default | If the session changed enough code and `code-review` hasn't run, it asks Claude once to run it before stopping; a change that is not risky gets a one-line answer. It waits while a background subagent or workflow runs, and a `reviewer` inside a workflow counts as the review of what that workflow built |
 | **`cycle`** | Skill (you run it) | Runs one piece of work through gather, plan, plan review, build, code review and probe, handing off through a plan file; off unless you start it |
-| **Role agents** | `reader` (Sonnet, medium), `writer` (Sonnet, high), `reviewer` (Opus, medium) | Model and effort come from the `profile` setting (default `max`: these values) and the role fields; they are started by name and start clean |
-| **`/phase`** | Mod command and pane | Shows the main session (model, effort, session age, context, rate limits, current tool) and, during a cycle, its phase, the running agent and the plan's finished items. It opens by itself when a cycle's plan file is first written, and in a later session if it was open, `/phase` opens and closes it, and a pane you closed stays closed for that plan |
+| **`research`** | Skill (you run it) | Answers one question through `researcher` subagents and leaves linked notes in `docs/research/` |
+| **Role agents** | `reader` (Sonnet, medium), `researcher` (Sonnet, high), `writer` (Sonnet, high), `reviewer` (Opus, medium) | Model and effort come from the `profile` setting (default `max`: these values) and the role fields; they are started by name and start clean |
+| **`/phase`** | Mod command and pane | Shows the main session (model, effort, session age, context, rate limits, current tool) and, during a cycle, its phase, the running agent and the plan's finished items, or, during a research, its step and running researchers. It opens by itself when a cycle's plan file or a research note is first written, and in a later session if it was open and a cycle still is, `/phase` opens and closes it, and a pane you closed stays closed for that plan |
 | **`visual-plan`** | Skill | Writes a plan in the plan-file format first; an optional visual page of it |
 | **`grill`**, **`review-setup`**, **`probe-setup`**, **`architecture-setup`** | Skills (you run them) | Interview you about a loose idea; draft a short `REVIEW.md` for your repo; draft a short `PROBE.md` saying how the probe runs a change for real here; write architecture tests and project-specific Semgrep rules, each seen failing once |
 | **`clean-worktrees`** | Skill (you run it) | Removes clean, merged worktrees and branches, and never deletes through links into your main checkout |
@@ -68,7 +69,8 @@ New MCP servers show up after a restart.
 |---|---|
 | `/starter:setup` | Show and apply the setup above. `/starter:setup check` only reports the current state |
 | `/starter:cycle <work>` | Start a cycle for one piece of work and write its plan file. With no argument it resumes the open cycle; `off` stops it |
-| `/phase` | Open or close the cycle pane: the phase, the running agent and the plan's finished items. It also opens by itself when a cycle's plan file is first written, and in a later session if it was open, and stays closed for that plan once you close it |
+| `/starter:research <question>` | Answer a question from its sources and keep the findings as notes in `docs/research/`. With no argument it finishes a note that was cut short |
+| `/phase` | Open or close the pane: the cycle's phase, the running agent and the plan's finished items, or the research's step. It also opens by itself when a cycle's plan file or a research note is first written, and in a later session if it was open and a cycle still is, and stays closed for that plan once you close it |
 | `/starter:clean-worktrees` | List worktrees and branches, propose what's safe to remove, ask, then remove it. Add `all-merged` to skip the question, or `--into <branch>` to measure "merged" against another branch |
 | `/starter:monthly-review` | Run the monthly review. `off` stops the reminder; `on` brings it back |
 | `CLAUDE_STARTER_REVIEW_GATE=off` | Turn the review gate off from settings (`off`, `0`, `false` or `no`) |
@@ -85,6 +87,8 @@ To turn the gate off for every session, add this to `~/.claude/settings.json`:
 
 - **Ask before assuming.** If a request is ambiguous in a way that changes the result, ask, at most 4 questions with a recommended option first. Don't ask what you can look up.
 - **Check the docs, not memory.** Look up a third-party API before writing against it (context7, or the official docs), and say which version you checked.
+- **Think along before you build.** When you explore an idea, it gives its own view, the strongest case against it and a different option, instead of jumping to a plan or code.
+- **Research from sources.** Look in `docs/research/` first, open the primary source for what a decision rests on, keep the source apart from the conclusion, and say what was not found.
 - **Delegate wide reading.** Reading across about 10 or more files goes to `reader`, which returns conclusions, not file dumps. Work that must start clean goes to a named role, never to a fork.
 - **Verify before you say done.** Run the project's tests, type check and lint, and report failures word for word. Get a failing test or command before you fix a bug. Send risky changes (network, permissions, stored data) to the `reviewer`; a change that is not risky needs the project's checks and one line saying so. Every finding needs evidence, a finding that is one of a class is fixed in every instance, and findings carry a weight that decides [what is repaired and when the review ends](#what-gets-repaired-and-when-a-review-ends). Say plainly what wasn't verified.
 
@@ -118,23 +122,41 @@ The plan file is `docs/plans/<slug>.md`, at most about 150 lines. The skill, the
 - **`## Rules`:** one `### RC<nn> <name>` card per business rule (a calculation, a validation, a state change, a quota, a date boundary, a permission), or `none: <why>`. A card has a Priority (P0, P1 by default, or P2), the Rule in one sentence, a Source you can open (`file:line`, a document section, or a query and its result) and Examples with both sides of every boundary. Your approval of the plan approves its cards. Every P0/P1 card needs a test whose name or tag contains `<cycle>/RC<nn>`, in any language; `plan-check.mjs` fails while no file outside the plan names it.
 - **`## Log`:** the lead adds one line `- <phase>: <evidence>` each time it moves the phase on. In a large plan it also logs each group's commit range, review and open findings, and where lane 2 is, so a new session can pick them up.
 
-`/phase` opens a side pane that shows the cycle's phase, the running agent, the plan's finished items and, under the checks, one dot per P0/P1 rule card (filled once its `Test` line names a test). It opens by itself when a cycle's plan file is first written, and in a later session if it was open, `/phase` opens and closes it, and a pane you closed stays closed for that plan.
+`/phase` opens a side pane that shows the cycle's phase, the running agent, the plan's finished items and, under the checks, one dot per P0/P1 rule card (filled once its `Test` line names a test). It opens by itself when a cycle's plan file is first written, and in a later session if it was open and a cycle still is, `/phase` opens and closes it, and a pane you closed stays closed for that plan.
+
+### Research
+
+`/starter:research <question>` is the cycle's sibling: a cycle ends in a change, research ends in an answer. The question can be about the outside world or about the project itself (why something fails, what the data holds).
+
+| Step | Who | What happens |
+|---|---|---|
+| scope | lead | Look in `docs/research/index.md` for an earlier answer, settle the question with you, write it into the note |
+| read | `researcher` | One by default, two or three only for parts that don't need each other. Findings go into the note, each with its source |
+| check | a new `researcher` | Opens the source of every claim the answer rests on and corrects what it does not say; with several parts it writes the answer from them |
+| answer | lead | Reads only the main note's answer and open points, updates the index, runs `scripts/research-check.mjs` (broken links, unlisted notes) and answers you |
+
+- **Why files.** The researchers return at most 200 words and leave the rest in the note, so your session does not fill up. [Anthropic's research system](https://www.anthropic.com/engineering/multi-agent-research-system) recommends the same; no measurement we found compares it with returning text.
+- **It does not save tokens overall.** Every researcher pays for its own context. Anthropic reports about 15 times the tokens of a chat for its multi-agent system, which is why one researcher is the default.
+- **Why a separate check.** A citation that opens does not prove the claim. The check lowers that risk; how much is not measured.
+- **Why relative links.** GitHub does not render `[[wikilinks]]` in repository files, and [Obsidian reads markdown links too](https://help.obsidian.md/links).
+- **In `/phase`.** The pane reads the step from the note: `draft` is scope or read, `read` is check, `checked` is answer. It shows only a research this session works on, because notes have no author and an unfinished one may be a teammate's. When a cycle is open too, the pane shows the one whose file was written last; an unfinished research nobody works on gives way to the cycle, and a finished one leaves with your next message.
+- **For a one-off web report** that needs no note, Claude Code's own `/deep-research` is enough.
 
 ### Agent model and effort
 
-The plugin declares seven string settings in `userConfig`, asked at install and shown as rows in `/config` (or `/plugin configure`), stored in settings.json under `pluginConfigs`:
+The plugin declares nine string settings in `userConfig`, asked at install and shown as rows in `/config` (or `/plugin configure`), stored in settings.json under `pluginConfigs`:
 
 - `profile`: `max` (default), `balanced` or `light`.
-- `reader_model`, `writer_model`, `reviewer_model`: `profile` (default), `opus`, `sonnet` or `haiku`.
-- `reader_effort`, `writer_effort`, `reviewer_effort`: `profile` (default), `low`, `medium`, `high`, `xhigh` or `max`.
+- `reader_model`, `researcher_model`, `writer_model`, `reviewer_model`: `profile` (default), `opus`, `sonnet` or `haiku`.
+- `reader_effort`, `researcher_effort`, `writer_effort`, `reviewer_effort`: `profile` (default), `low`, `medium`, `high`, `xhigh` or `max`.
 
-| profile | reader | writer | reviewer |
-|---|---|---|---|
-| max | sonnet · medium | sonnet · high | opus · medium |
-| balanced | sonnet · low | sonnet · medium | sonnet · high |
-| light | haiku · low | sonnet · medium | sonnet · medium |
+| profile | reader | researcher | writer | reviewer |
+|---|---|---|---|---|
+| max | sonnet · medium | sonnet · high | sonnet · high | opus · medium |
+| balanced | sonnet · low | sonnet · medium | sonnet · medium | sonnet · high |
+| light | haiku · low | sonnet · low | sonnet · medium | sonnet · medium |
 
-**Precedence:** a role field set to anything but `profile` wins over the profile and stays when the profile changes; the setting wins over a `model` or `effort` the lead passes in the Agent call. Only `starter:reader`, `starter:writer` and `starter:reviewer` are rewritten (a bare `reviewer` may be your own agent), in the `tool.call` hook, so the `/phase` card shows what really runs. If the settings can't be resolved the call goes through unchanged. The agent files keep the `max` values, so the roles behave the same when the hook doesn't run. `inherit` is not offered: the Agent tool's `model` parameter doesn't take it.
+**Precedence:** a role field set to anything but `profile` wins over the profile and stays when the profile changes; the setting wins over a `model` or `effort` the lead passes in the Agent call. Only `starter:reader`, `starter:researcher`, `starter:writer` and `starter:reviewer` are rewritten (a bare `reviewer` may be your own agent), in the `tool.call` hook, so the `/phase` card shows what really runs. If the settings can't be resolved the call goes through unchanged. The agent files keep the `max` values, so the roles behave the same when the hook doesn't run. `inherit` is not offered: the Agent tool's `model` parameter doesn't take it.
 
 **Fallback:** the environment variables `CLAUDE_CODE_SUBAGENT_MODEL` (with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`) and `CLAUDE_CODE_EFFORT_LEVEL` apply to every subagent, not per role, so they are only a fallback for setups where the plugin's hook does not run.
 
@@ -230,9 +252,9 @@ Worktrees often hold symlinks, or NTFS junctions on Windows, into the main check
 
 ## Codex and OpenCode
 
-`tools/install.mjs codex|opencode [--uninstall] [--home <dir>]` ports the rules, five skills and the three role agents; the Claude plugin is unchanged. The README has the commands and the list of what is unconfirmed; this is how it is built.
+`tools/install.mjs codex|opencode [--uninstall] [--home <dir>]` ports the rules, seven skills and the four role agents; the Claude plugin is unchanged. The README has the commands and the list of what is unconfirmed; this is how it is built.
 
-- **One shared root.** `~/.agent-groundwork/` holds `scripts/` (plan-check, worktrees and review-gate, copied as they are: they import only `node:` modules), `rules.md`, `data/` (gate state) and `install.json`, which lists, per host, each file written and each entry added to a user file. The skills sit in `~/.agents/skills/groundwork-<name>/`, which both tools read. Uninstalling one host removes what only that host listed; the root and the skills go with the last host.
+- **One shared root.** `~/.agent-groundwork/` holds `scripts/` (plan-check, research-check, worktrees and review-gate, copied as they are: they import only `node:` modules), `rules.md`, `data/` (gate state) and `install.json`, which lists, per host, each file written and each entry added to a user file. The skills sit in `~/.agents/skills/groundwork-<name>/`, which both tools read. Uninstalling one host removes what only that host listed; the root and the skills go with the last host.
 - **Host-neutral text.** One table in the installer rewrites the Claude-specific words in the skills, agents and rules: `${CLAUDE_PLUGIN_ROOT}` becomes the installed root, `$ARGUMENTS` "the text the user gave with the skill", `AskUserQuestion` "your harness's ask-the-user tool if it has one (`question` in OpenCode), otherwise ask in your reply and wait", `/starter:<skill>` "the `groundwork-<skill>` skill", and the `code-review` skill mentions "read the diff and the code it touches". The phase name `code-review` stays (plan files are read by the Claude pane and `plan-check` whichever host wrote them); it is the only place the word survives. The installer stops if any other of those words is left after the table; a test greps every installed text file for them. Installed skills carry `metadata: opencode/autoinvoke: false` (OpenCode hides them from the model) next to the `openai.yaml` Codex reads.
 - **User files survive.** `AGENTS.md` gets one block between `<!-- agent-groundwork:begin -->` and `<!-- agent-groundwork:end -->`, in the file's own line ends, and comes back byte for byte on uninstall; `hooks.json` and `opencode.json` are parsed, our entries added (the ones whose command contains `/.agent-groundwork/scripts/`, or the `rules.md` path in `instructions`) and removed again; a file that exists only because of the install is deleted. Unbalanced markers, JSON that does not parse or a `hooks` that is not an object stop the install before anything is written.
 - **The Codex gate has no transcript.** `review-gate.mjs --host codex --data <dir>` runs the same snapshot and size threshold as Claude's. A SubagentStart hook calls `mark`: a subagent whose `agent_type` matches `(^|:)reviewer$` sets `reviewed` in the session's state, and the next Stop treats it as a review, moves the base and clears it. The block reason names only the `reviewer` agent.
@@ -385,21 +407,21 @@ The rules were rewritten in 0.10 too; the review-gate and rule-following numbers
 
 | | In every session |
 |---|---|
-| Rules, injected at session start | 491 words (`wc -w` of `rules.md`); roughly 650 tokens, an estimate, not counted with a tokenizer |
+| Rules, injected at session start | 590 words (`wc -w` of `rules.md`); roughly 780 tokens, an estimate, not counted with a tokenizer |
 | The role agents' descriptions and `visual-plan`'s description | not measured |
 | Other hooks (session check, review gate) | 0, until the gate blocks |
-| `setup`, `cycle`, `clean-worktrees`, `monthly-review` | 0 (user-only skills) |
+| `setup`, `cycle`, `research`, `clean-worktrees`, `monthly-review` | 0 (user-only skills) |
 
 `claude plugin details starter` doesn't count the hook-injected rules, and it does count the user-only skills, whose descriptions don't load. Add-ons bring their own: context7's tool schemas load on demand, and i-have-adhd and ponytail add their instructions to every session. Any token figure on this page that is not a transcript's own usage count is an estimate.
 
 ## Design choices
 
-- **Few pieces, each one earning its place.** There are three role agents (`reader`, `writer`, `reviewer`), because a role has its own model and effort (set by the `profile` setting) and the type of a task is readable from its brief. There are still no generic "senior engineer" personas: they add context at every session and little behaviour.
+- **Few pieces, each one earning its place.** There are four role agents (`reader`, `researcher`, `writer`, `reviewer`), because a role has its own model and effort (set by the `profile` setting) and the type of a task is readable from its brief. There are still no generic "senior engineer" personas: they add context at every session and little behaviour.
 - **Rules from the plugin, hooks only where rules fail.** The rules arrive with the plugin and leave with it, and their cost is fixed. The review gate exists because one model skipped the rule; nothing else is forced.
 - **Questions come from the main session.** Subagents can't ask you, so open questions are settled before delegating.
-- **Off by default.** The cycle starts only when you type `/starter:cycle <work>`. Questions and small fixes are answered directly; a cycle is for a piece of work big enough to need a plan.
+- **Off by default.** The cycle starts only when you type `/starter:cycle <work>`, a research only with `/starter:research <question>`. Questions and small fixes are answered directly; a cycle is for a piece of work big enough to need a plan.
 - **Small contexts, a durable plan.** The cycle hands off through a plan file instead of keeping one long lead session alive: the build and the reviews start in a clean context and read the file. The lead re-reads the file at every phase, so a compaction or a new session loses nothing.
-- **Named roles, never forks.** A fork inherits the lead's whole context, which is the cost the cycle avoids. `writer`, `reviewer` and `reader` are started by name and start clean.
+- **Named roles, never forks.** A fork inherits the lead's whole context, which is the cost the cycle avoids. `writer`, `reviewer`, `reader` and `researcher` are started by name and start clean.
 - **A check for every item.** An item is done when its command exits 0, not when someone says so. The writer ticks it after the check passes; `scripts/plan-check.mjs <plan>` reruns them all after the build and in the probe, prints `PASS n/n` or `FAIL k/n: <items>` (plus `· rules n/m: <cards>` for P0/P1 rule cards no test names), exits 0 only when all pass, and runs nothing in a plan that is not yours.
 
 ## Limits to know

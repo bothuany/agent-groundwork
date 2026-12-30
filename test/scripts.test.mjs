@@ -470,6 +470,9 @@ test('the review gate counts a reviewer inside a workflow, unless something was 
   assert.equal(going.hook('stop', running('workflow')), null)
   going.start('starter:writer')
   assert.equal(going.hook('stop')?.decision, 'block')
+  // Our researcher writes only notes, so it needs no review after it; somebody's own `researcher` may write code.
+  assert.equal(ended('starter:writer', 'starter:reviewer', 'starter:researcher').hook('stop'), null)
+  assert.equal(ended('starter:writer', 'starter:reviewer', 'researcher').hook('stop')?.decision, 'block')
   // A run that only read needs no review.
   const read = ended('starter:writer', 'starter:reviewer')
   workflow(read, 'wf2')('Explore')
@@ -1133,12 +1136,50 @@ test('settings drift: the max profile matches the agents frontmatter, and MODELS
   const efforts = literal('EFFORTS')
   const { userConfig } = JSON.parse(readFileSync(join(plugin, '.claude-plugin', 'plugin.json'), 'utf8'))
   assert.deepEqual(Object.keys(profiles), userConfig.profile.options)
-  for (const role of ['reader', 'writer', 'reviewer']) {
+  for (const role of ['reader', 'researcher', 'writer', 'reviewer']) {
     const head = readFileSync(join(plugin, 'agents', `${role}.md`), 'utf8').split('---')[1]
     assert.deepEqual([/^model:\s*(\S+)/m.exec(head)[1], /^effort:\s*(\S+)/m.exec(head)[1]], profiles.max[role])
     assert.deepEqual(userConfig[`${role}_model`].options.slice(1), models)
     assert.deepEqual(userConfig[`${role}_effort`].options.slice(1), efforts)
   }
+})
+
+test('research-check reports broken links and unlisted notes, and skips code, web links and superseded notes', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'starter-research-'))
+  const put = (path, text) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  const check = () => run('research-check.mjs', [], repo)
+  assert.equal(check().status, 2)
+  put('src/a b (1).ts', '')
+  put('docs/research/index.md', '- [Cache](./cache.md): yes\n')
+  put('docs/research/cache.md', '# Cache\n[part](./cache/ttl.md#x) [code](../../src/a%20b%20(1).ts) [web](https://x.y/z.md) [here](#q)\n`[no](./no.md)`\n```\n[no](./no.md)\n```\n')
+  put('docs/research/cache/ttl.md', '[back](../cache.md)\n')
+  put('docs/research/old.md', '---\r\nstatus: superseded\r\ndate: 2026-01-01\r\n---\r\n[new](./cache.md)\r\n')
+  assert.deepEqual(check(), { out: 'PASS 4 notes', err: '', status: 0 })
+  // Unfinished topics and their parts, a vault's own folders, and code of every shape are not judged.
+  put('docs/research/half.md', '---\nstatus: draft\n---\n[part](./half/none.md)\n')
+  put('docs/research/half/done.md', '---\nstatus: read\n---\n[no](./no.md)\n')
+  put('docs/research/.trash/x.md', '[no](./no.md)\n')
+  put('docs/research/cache/ttl.md', '[back](../cache.md)\n````\n```\n[no](./no.md)\n````\n> ```\n> [no](./no.md)\n> ```\n``[no](./no.md)``\n')
+  assert.deepEqual(check(), { out: 'PASS 4 notes, 2 unfinished skipped', err: '', status: 0 })
+  rmSync(join(repo, 'docs/research/half.md'))
+  rmSync(join(repo, 'docs/research/half'), { recursive: true })
+  // Links that open on Windows but not on GitHub.
+  put('docs/research/cache/ttl.md', '[a](../../../src/A%20b%20(1).ts) [b](C:/x.ts) [c](..\\cache.md)\n')
+  assert.deepEqual(check().out.split('\n'), [
+    'cache/ttl.md: broken link ../../../src/A%20b%20(1).ts', 'cache/ttl.md: not a relative link C:/x.ts',
+    'cache/ttl.md: not a relative link ..\\cache.md', 'FAIL 3 problems',
+  ])
+  put('docs/research/cache/ttl.md', '[back](../cache.md)\n')
+  put('docs/research/loose.md', 'status: superseded\n[gone](./gone.md)\n')
+  put('docs/research/cache/orphan.md', '[self](./orphan.md)\n')
+  const bad = check()
+  assert.equal(bad.status, 1)
+  assert.deepEqual(bad.out.split('\n').sort(), [
+    'FAIL 3 problems', 'cache/orphan.md: no note links to it', 'loose.md: broken link ./gone.md', 'loose.md: not in index.md',
+  ])
 })
 
 test('plan-check runs every check, names the failures, and runs nothing in another author\'s plan', () => {

@@ -88,6 +88,7 @@ function world(on: On, entries: Record<string, unknown> = {}, root = ROOT, withC
   const files = new Map<string, string>()
   const definitions = new Map<string, string>()
   const unreadable = new Set<string>()
+  const held = new Map<string, Promise<void>>()
   const seen = { call: '', input: undefined as { model?: string; effort?: string } | undefined }
   const reads: string[] = []
   const panes: string[] = []
@@ -102,11 +103,12 @@ function world(on: On, entries: Record<string, unknown> = {}, root = ROOT, withC
     if (unreadable.has(name)) throw new Error('busy')
     const text = path.includes('/agents/') ? definitions.get(name) : files.get(path)
     if (text === undefined) throw new Error('ENOENT')
-    return { value: text }
+    const wait = held.get(name)
+    return wait ? wait.then(() => ({ value: text })) : { value: text }
   })
   on('fs.list', (_, e) => {
     const dir = norm(e.path)
-    const names = dir.endsWith('/docs/plans')
+    const names = dir.includes('/docs/')
       ? [...files.keys()].filter(f => f.startsWith(`${dir}/`) && !f.slice(dir.length + 1).includes('/')).map(f => f.slice(dir.length + 1))
       : [...definitions.keys()]
     return { value: names.map(name => ({ name, kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })) }
@@ -131,7 +133,7 @@ function world(on: On, entries: Record<string, unknown> = {}, root = ROOT, withC
     return { result: {} }
   })
   files.set(PLAN, planText())
-  return { time: time!, files, definitions, unreadable, panes, store, broken, reads, where, who, call: () => seen.call, input: () => seen.input }
+  return { time: time!, files, definitions, unreadable, held, panes, store, broken, reads, where, who, call: () => seen.call, input: () => seen.input }
 }
 
 async function start($: Engine, time: ReturnType<typeof mock.clock>) {
@@ -1093,6 +1095,7 @@ test('settings: the default options give each role the max profile', async ($, o
   const w = world(on)
   await start($, w.time)
   expect(await resolved($, w, agentCall('starter:reader'))).toMatchObject({ model: 'sonnet', effort: 'medium' })
+  expect(await resolved($, w, agentCall('starter:researcher'))).toMatchObject({ model: 'sonnet', effort: 'high' })
   expect(await resolved($, w, agentCall('starter:writer'))).toMatchObject({ model: 'sonnet', effort: 'high' })
   expect(await resolved($, w, agentCall('starter:reviewer'))).toMatchObject({ model: 'opus', effort: 'medium' })
 })
@@ -1163,4 +1166,140 @@ test('the card shows one dot per P0/P1 rule card under the checks, filled when i
   w.files.set(PLAN, planText())
   await $.tool.call(edit(PLAN_EDIT))
   expect((await screen($)).some(l => l.includes('rules'))).toBe(false)
+})
+
+const NOTES = 'c:/work/proj/docs/research'
+const noteText = (status: string, { parts = [] as string[], findings = '' } = {}) =>
+  ['---', `status: ${status}`, 'date: 2026-12-30', '---', '# Queue', '## Question', 'Which queue?', ...parts.map(p => `- [${p}](./queue/${p}.md)`), '## Findings', findings, ''].join('\n')
+const researcher = (id: string, prompt = 'Work on docs/research/queue.md') => ({ ...spawn(id, 'starter:researcher', 'sonnet'), prompt })
+
+test('a research note opens the pane and moves through scope, read, check and answer, then leaves with the next turn', async ($, on) => {
+  const w = world(on)
+  w.files.clear()
+  let n = 0
+  on('agent.spawn', () => ({ agentId: `r${++n}`, model: 'claude-sonnet-5-6' }) as never)
+  await start($, w.time)
+  const put = async (text: string, agentId?: string) => {
+    w.files.set(`${NOTES}/queue.md`, text)
+    await $.tool.call(edit(win('docs/research/queue.md'), agentId))
+  }
+
+  await put(noteText('draft'))
+  expect(w.panes).toEqual(['phase'])
+  expect(await content($)).toEqual([
+    'queue'.padEnd(41) + '1/4',
+    ' ━━◉╌╌╌╌╌╌╌╌○╌╌╌╌╌╌╌╌○╌╌╌╌╌╌╌╌○',
+    ' scope    read     check   answer',
+    ' ▍ Scope',
+    ' next: read · check · answer',
+  ])
+
+  await $.agent.spawn(researcher('u1'))
+  await $.tool.call({ tool: 'Bash', command: 'curl https://x', agentId: 'r1' } as never)
+  await w.time.settle()
+  const reading = await content($)
+  expect(reading[0]).toBe('queue'.padEnd(41) + '2/4')
+  expect(reading.slice(3, 6)).toEqual([expect.stringMatching(/^ ▍ Read +0:00$/), ' ▍ researcher · Sonnet 5.6', expect.stringMatching(/^ ▍ . Bash curl$/)])
+
+  await put(noteText('read', { findings: '- a' }), 'r1')
+  await $.turn.complete(complete('r1'))
+  expect((await content($)).slice(3, 4)).toEqual([' ▍ Check'])
+  await put(noteText('checked', { findings: '- a' }))
+  expect((await content($)).slice(3, 4)).toEqual([' ▍ Answer'])
+  // A turn about something else ends meanwhile: the answer is still to come.
+  await $.turn.complete(complete(undefined))
+  expect((await content($)).slice(3, 4)).toEqual([' ▍ Answer'])
+  await $.tool.call(edit(win('docs/research/index.md')))
+  await $.turn.complete(complete(undefined))
+  expect((await content($)).slice(3)).toEqual([' ▍ Done', ' ▍ docs/research/queue.md'])
+  await $.turn.start({ text: 'thanks', turnId: 't2' })
+  expect(await texts($)).toEqual([NONE])
+})
+
+test('a research in parts shows every researcher and the parts read, and goes to check when all are', async ($, on) => {
+  const w = world(on)
+  w.files.clear()
+  let n = 0
+  on('agent.spawn', () => ({ agentId: `r${++n}`, model: 'claude-sonnet-5-6' }) as never)
+  w.files.set(`${NOTES}/queue.md`, noteText('draft', { parts: ['cost', 'ops'] }))
+  await start($, w.time)
+  // Nothing is looked for at start: an unfinished note may be a teammate's. The brief names it.
+  expect(await texts($)).toEqual([NONE])
+  await $.agent.spawn(researcher('u1', `Earlier: docs/research/index.md. Part one: \`C:\\Users\\John Doe\\proj\\docs\\research\\queue\\cost.md\``))
+  await $.agent.spawn(researcher('u2', 'Part two: docs/research/queue/ops.md'))
+  const part = async (name: string, status: string) => {
+    w.files.set(`${NOTES}/queue/${name}.md`, `---\r\nstatus: ${status}\r\n---\r\n`)
+    await $.tool.call(edit(win(`docs/research/queue/${name}.md`)))
+  }
+  await part('cost', 'read')
+  await part('ops', 'draft')
+  let lines = await content($)
+  expect(lines[0]).toBe('queue'.padEnd(41) + '2/4')
+  expect(lines.filter(l => l.endsWith(' starting'))).toHaveLength(2)
+  expect(lines).toContain(' ▍ parts 1/2')
+  await part('ops', 'read')
+  lines = await content($)
+  expect(lines[3]).toMatch(/^ ▍ Check/)
+  expect(lines).toContain(' ▍ parts 2/2')
+})
+
+test('research: a closed pane stays closed, other notes show nothing, and a plan edited later takes the pane back', async ($, on) => {
+  const w = world(on, { [KEY]: PLAN })
+  await start($, w.time)
+  const put = async (name: string, text: string) => {
+    w.files.set(`${NOTES}/${name}`, text)
+    await $.tool.call(edit(win(`docs/research/${name}`)))
+  }
+  await put('old.md', noteText('checked'))
+  await put('plain.md', '# mine')
+  await put('index.md', '- [Queue](./queue.md)')
+  expect(w.panes).toEqual([])
+  expect((await texts($))[0]).toBe('rate-limiter')
+
+  await put('queue.md', noteText('draft'))
+  expect(w.panes).toEqual(['phase'])
+  expect((await texts($))[0]).toBe('queue')
+  await $.command.run({ ...COMMAND, args: '' })
+  await put('queue.md', noteText('draft', { findings: '- a' }))
+  expect(w.panes).toEqual([])
+
+  await $.tool.call(edit(win('docs/plans/rate-limiter.md')))
+  expect((await texts($))[0]).toBe('rate-limiter')
+  await put('queue.md', noteText('read'))
+  expect((await texts($))[0]).toBe('queue')
+  await put('queue.md', noteText('superseded'))
+  expect((await texts($))[0]).toBe('rate-limiter')
+})
+
+test('research: a slow read never undoes a plan edit, and an idle unfinished note gives way to an open cycle', async ($, on) => {
+  const w = world(on, { [KEY]: PLAN })
+  await start($, w.time)
+  const put = async (text: string) => {
+    w.files.set(`${NOTES}/queue.md`, text)
+    await $.tool.call(edit(win('docs/research/queue.md')))
+  }
+  await put(noteText('draft'))
+  expect((await texts($))[0]).toBe('queue')
+
+  let release = () => {}
+  w.held.set('queue.md', new Promise<void>(r => (release = r)))
+  const ending = $.turn.complete(complete('r9'))
+  await $.tool.call(edit(win('docs/plans/rate-limiter.md')))
+  release()
+  await ending
+  w.held.clear()
+  expect((await texts($))[0]).toBe('rate-limiter')
+
+  await put(noteText('read', { findings: '- a' }))
+  expect((await texts($))[0]).toBe('queue')
+  await $.turn.start({ text: 'go', turnId: 't5' })
+  expect((await texts($))[0]).toBe('rate-limiter')
+
+  // Without the index: a turn that began with the note checked is the one that answers.
+  await put(noteText('read', { findings: '- a' }))
+  await put(noteText('checked', { findings: '- a' }))
+  await $.turn.start({ text: 'the check is back', turnId: 't6' })
+  expect((await content($)).some(l => l === ' ▍ Answer')).toBe(true)
+  await $.turn.complete(complete(undefined))
+  expect((await content($)).some(l => l === ' ▍ Done')).toBe(true)
 })

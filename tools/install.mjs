@@ -13,9 +13,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const source = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'starter')
-const SKILLS = ['cycle', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']
-const AGENTS = ['reader', 'writer', 'reviewer']
-const SCRIPTS = ['plan-check', 'worktrees', 'review-gate']
+const SKILLS = ['cycle', 'research', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']
+const AGENTS = ['reader', 'researcher', 'writer', 'reviewer']
+const SCRIPTS = ['plan-check', 'research-check', 'worktrees', 'review-gate']
 const BEGIN = '<!-- agent-groundwork:begin -->'
 const END = '<!-- agent-groundwork:end -->'
 const HOOK_MARK = '/.agent-groundwork/scripts/'

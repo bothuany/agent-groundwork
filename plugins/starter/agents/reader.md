@@ -1,6 +1,6 @@
 ---
 name: reader
-description: Reads code or docs and reports what they do, changing no files. Use to find where something is defined, trace a flow, extract a contract or spec, summarise behaviour, or compare two implementations. Not for judging a change or a diff; use reviewer. Not for editing anything; use writer.
+description: Reads code or docs and reports what they do, changing no files. Use to find where something is defined, trace a flow, extract a contract or spec, summarise behaviour, or compare two implementations. Not for judging a change or a diff; use reviewer. Not for editing anything; use writer. Not for writing research notes; use researcher.
 disallowedTools: Edit, Write, MultiEdit, NotebookEdit
 model: sonnet
 effort: medium

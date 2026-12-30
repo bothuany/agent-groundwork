@@ -1,8 +1,8 @@
 # agent-groundwork
 
-A small Claude Code setup. It asks before it assumes, reviews risky changes, and gives a piece of work a named cycle: a plan file, a clean-context build, and reviews that start fresh.
+A small Claude Code setup. It asks before it assumes, reviews risky changes, and gives a piece of work a named cycle: a plan file, a clean-context build, and reviews that start fresh. Research gets a flow of its own that ends in linked notes.
 
-[![version 0.15.0](https://img.shields.io/badge/version-0.15.0-555?style=flat-square)](plugins/starter/.claude-plugin/plugin.json) [![MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)](LICENSE)
+[![version 0.16.0](https://img.shields.io/badge/version-0.16.0-555?style=flat-square)](plugins/starter/.claude-plugin/plugin.json) [![MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)](LICENSE)
 
 ```bash
 claude plugin marketplace add bothuany/agent-groundwork
@@ -28,7 +28,15 @@ Works from your next session. Nothing is written to your `CLAUDE.md`. Needs Node
 5. **A reviewer reads the code.** The writer fixes what it finds.
 6. **The probe runs the change for real** (the request or command the plan names, against a running system) and logs what came back, then reruns every check. If it can't run here, it says so instead of calling the checks a probe.
 
-**Watch it from the side** with `/phase`:
+**For a question that takes real reading, start a research:**
+
+```
+/starter:research which queue should replace our cron jobs?
+```
+
+It settles the question with you, then a `researcher` subagent reads the sources (web, docs, code, logs, data) and writes a note under `docs/research/`, each claim with its source. A second one, which did not write it, checks the claims the answer rests on. Your session gets the answer and a link, not the reading. The notes are plain linked markdown: they work on GitHub and open in Obsidian, and the next research or cycle starts from them.
+
+**Watch either from the side** with `/phase` (a research shows scope, read, check and answer):
 
 ```
 rate-limiter                             4/6
@@ -54,6 +62,8 @@ rate-limiter                             4/6
 | Pick it up in a new session | `/starter:cycle` |
 | See where it stands | `/phase` |
 | Stop it | `/starter:cycle off` |
+| Get a question answered from its sources | `/starter:research <question>` |
+| Finish a research that was cut short | `/starter:research` |
 | Think an idea through first | `/starter:grill <the idea>` |
 | Teach reviews what is risky here | `/starter:review-setup` |
 | Teach the probe how to run this project | `/starter:probe-setup` |
@@ -76,7 +86,7 @@ The cycle is off by default. You start it for one piece of work with `/starter:c
 
 Two things work in every session, with no cycle started:
 
-- **The rules**, about 491 words injected at session start: ask before assuming, check the docs, delegate wide reading to `reader`, and verify before saying done. A failing test or command comes before a bug fix, every review finding needs evidence and a weight (must, should or note), later rounds repair only the musts, and when the third round still finds one the lead asks you whether the approach is right. [Read them](plugins/starter/rules.md).
+- **The rules**, about 590 words injected at session start: ask before assuming, check the docs, think an idea through with you before building, research from primary sources, delegate wide reading to `reader`, and verify before saying done. A failing test or command comes before a bug fix, every review finding needs evidence and a weight (must, should or note), later rounds repair only the musts, and when the third round still finds one the lead asks you whether the approach is right. [Read them](plugins/starter/rules.md).
 - **The review gate**, a `Stop` hook. If the session changed enough code and no review ran, it asks for one, once. When the change is not risky (no network, permissions or stored data), Claude says so in one line and stops. While a background subagent or workflow runs, it waits and asks once at the end; a `reviewer` inside a workflow counts as the review of what that workflow built.
 
 ## What's inside
@@ -86,8 +96,9 @@ Two things work in every session, with no cycle started:
 | Working rules | The always-on rules above |
 | Review gate | The `Stop` hook above |
 | `/starter:cycle` | `/starter:cycle <work>` starts a cycle and writes its plan file; with no argument it resumes the open one; `off` stops it |
-| Role agents | `reader` (Sonnet, medium) reads and reports, `writer` (Sonnet, high) changes files, `reviewer` (Opus, medium) checks a plan or a change with a fresh context. Those are the defaults; `/config` changes them |
-| `/phase` | Opens a side pane: the main session's model, effort, context, rate limits and current tool, with or without a cycle; during a cycle also its phase, the running agent and the plan's finished items. It opens by itself when a cycle's plan file is first written, and in a later session if it was open; `/phase` opens and closes it, and a pane you closed stays closed for that plan |
+| `/starter:research` | `/starter:research <question>` answers a question through `researcher` subagents and leaves linked notes in `docs/research/`; with no argument it finishes a draft. The notes are committed with your repo when you commit them, so in a public repo they are public |
+| Role agents | `reader` (Sonnet, medium) reads and reports, `researcher` (Sonnet, high) writes and checks research notes, `writer` (Sonnet, high) changes files, `reviewer` (Opus, medium) checks a plan or a change with a fresh context. Those are the defaults; `/config` changes them |
+| `/phase` | Opens a side pane: the main session's model, effort, context, rate limits and current tool, with or without a cycle; during a cycle also its phase, the running agent and the plan's finished items; during a research its step, every running `researcher` and the parts read. It opens by itself when a cycle's plan file or a research note is first written, and in a later session if it was open and a cycle still is; `/phase` opens and closes it, and a pane you closed stays closed for that plan |
 | `visual-plan` | Writes a plan in the plan-file format first; an optional visual page of it shows diagrams, the API contract, the data model, items with their checks and open questions |
 | `/starter:grill` | Interviews you about a loose idea, two question cards at a time, until every choice is made |
 | `/starter:review-setup` | Reads your repo and drafts a short `REVIEW.md`: what failure looks like here, what is risky, what to skip |
@@ -99,11 +110,11 @@ Two things work in every session, with no cycle started:
 
 ## Pick the agents' model and effort
 
-The roles start on the `max` profile (reader Sonnet medium, writer Sonnet high, reviewer Opus medium). To spend less, choose `balanced` or `light` in the `profile` row of `/config` (or at install, or with `/plugin configure`); each role's model and effort has its own row there too. A role field set to anything but `profile` wins over the profile. The profiles and the exact rules are in [the details](docs/DETAILS.md#agent-model-and-effort).
+The roles start on the `max` profile (reader Sonnet medium, researcher Sonnet high, writer Sonnet high, reviewer Opus medium). To spend less, choose `balanced` or `light` in the `profile` row of `/config` (or at install, or with `/plugin configure`); each role's model and effort has its own row there too. A role field set to anything but `profile` wins over the profile. The profiles and the exact rules are in [the details](docs/DETAILS.md#agent-model-and-effort).
 
 ## Codex and OpenCode
 
-The same rules, cycle skills and role agents can run in Codex CLI and OpenCode. Neither tool was run for this: every file follows the format the tool documents (Codex 0.179.0, OpenCode 2.6.6), and the list below says what is unconfirmed.
+The same rules, cycle and research skills and role agents can run in Codex CLI and OpenCode. Neither tool was run for this: every file follows the format the tool documents (Codex 0.179.0, OpenCode 2.6.6), and the list below says what is unconfirmed.
 
 ```bash
 git clone https://github.com/bothuany/agent-groundwork && cd agent-groundwork
@@ -111,9 +122,9 @@ node tools/install.mjs codex      # and/or: node tools/install.mjs opencode
 node tools/install.mjs codex --uninstall
 ```
 
-The installer writes only to your user folders (`--home <dir>` for another home; `CODEX_HOME` and `XDG_CONFIG_HOME` are honoured, `OPENCODE_CONFIG` is not) and lists everything it wrote in `~/.agent-groundwork/install.json`. It only adds to your own `AGENTS.md`, `hooks.json` and `opencode.json`; uninstall removes exactly what it added. A file it cannot read safely is left alone.
+The installer writes only to your user folders (`--home <dir>` for another home; `CODEX_HOME` and `XDG_CONFIG_HOME` are honoured, `OPENCODE_CONFIG` is not) and lists everything it wrote in `~/.agent-groundwork/install.json`. It only adds to your own `AGENTS.md`, `hooks.json` and `opencode.json`; uninstall removes exactly what it added. If you already have an agent file with one of our names (`researcher`, say), the install stops and writes nothing: rename yours first. A file it cannot read safely is left alone.
 
-- **Both:** the skills `groundwork-cycle`, `groundwork-grill`, `groundwork-probe-setup`, `groundwork-review-setup`, `groundwork-architecture-setup` and `groundwork-clean-worktrees` in `~/.agents/skills`, and the `reader`, `writer` and `reviewer` agents. Models are not set (each tool's default is used); the efforts match the `max` profile where the tool has the setting.
+- **Both:** the skills `groundwork-cycle`, `groundwork-research`, `groundwork-grill`, `groundwork-probe-setup`, `groundwork-review-setup`, `groundwork-architecture-setup` and `groundwork-clean-worktrees` in `~/.agents/skills`, and the `reader`, `researcher`, `writer` and `reviewer` agents. Models are not set (each tool's default is used); the efforts match the `max` profile where the tool has the setting.
 - **Codex:** the rules as a block in `$CODEX_HOME/AGENTS.md` (Codex reads at most 32 KiB of it; the installer warns when the file passes that), agents as TOML in `$CODEX_HOME/agents`, and a review gate: three hooks in `$CODEX_HOME/hooks.json` that ask for a `reviewer` run when the change crosses the usual threshold. Open `/hooks` in Codex once and trust them, or they do not run. To turn the gate off: `node ~/.agent-groundwork/scripts/review-gate.mjs off --data ~/.agent-groundwork/data` (`on` turns it back on).
 - **OpenCode:** the rules through the `instructions` key of `~/.config/opencode/opencode.json` (so OpenCode still reads `~/.claude/CLAUDE.md`), and agents in `~/.config/opencode/agents` (`reader` and `reviewer` may not edit). An `opencode.jsonc`, or a config with comments, is left untouched: the installer prints the line to add.
 

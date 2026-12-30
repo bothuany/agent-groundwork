@@ -242,7 +242,7 @@ test('codex writes skills, agents, the AGENTS.md block and three hook entries', 
   const s = sandbox()
   assert.equal(s.install('codex').status, 0)
   const skills = join(s.home, '.agents', 'skills')
-  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']) {
+  for (const name of ['cycle', 'research', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']) {
     const text = readFileSync(join(skills, `groundwork-${name}`, 'SKILL.md'), 'utf8')
     assert.match(text, new RegExp(`^---\\nname: groundwork-${name}\\ndescription: ".+"\\nmetadata:\\n  opencode/autoinvoke: false\\n---\\n`))
     assert.equal(readFileSync(join(skills, `groundwork-${name}`, 'agents', 'openai.yaml'), 'utf8'), 'policy:\n  allow_implicit_invocation: false\n')
@@ -254,7 +254,7 @@ test('codex writes skills, agents, the AGENTS.md block and three hook entries', 
   for (const [, file] of linked) {
     assert.ok(existsSync(join(skills, 'groundwork-architecture-setup', file)), file)
   }
-  const efforts = { reader: 'medium', writer: 'high', reviewer: 'medium' }
+  const efforts = { reader: 'medium', researcher: 'high', writer: 'high', reviewer: 'medium' }
   for (const [name, effort] of Object.entries(efforts)) {
     const agent = parseToml(readFileSync(join(s.codex, 'agents', `${name}.toml`), 'utf8'))
     assert.equal(agent.name, name)
@@ -337,10 +337,10 @@ test('codex installed hook commands run the review gate as written', () => {
 
 // ---- OpenCode ---------------------------------------------------------------------------------------------------------
 
-test('opencode writes three subagents; reader and reviewer may not edit', () => {
+test('opencode writes four subagents; only reader and reviewer may not edit', () => {
   const s = sandbox()
   assert.equal(s.install('opencode').status, 0)
-  for (const name of ['reader', 'writer', 'reviewer']) {
+  for (const name of ['reader', 'researcher', 'writer', 'reviewer']) {
     const text = readFileSync(join(s.xdg, 'opencode', 'agents', `${name}.md`), 'utf8')
     const front = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text)
     assert.ok(front, name)
@@ -349,7 +349,7 @@ test('opencode writes three subagents; reader and reviewer may not edit', () => 
     assert.ok(!/^model:/m.test(front[1]))
     assert.ok(front[2].startsWith('You '), name)
     const denied = /permissions:\n  - action: edit\n    resource: "\*"\n    effect: deny$/m.test(front[1])
-    assert.equal(denied, name !== 'writer', name)
+    assert.equal(denied, name === 'reader' || name === 'reviewer', name)
   }
   // The Codex files are not written.
   assert.ok(!existsSync(s.codex))
@@ -359,7 +359,7 @@ test('opencode writes three subagents; reader and reviewer may not edit', () => 
 test('opencode skills are hidden from the model with metadata opencode/autoinvoke', () => {
   const s = sandbox()
   assert.equal(s.install('opencode').status, 0)
-  for (const name of ['cycle', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']) {
+  for (const name of ['cycle', 'research', 'grill', 'probe-setup', 'review-setup', 'architecture-setup', 'clean-worktrees']) {
     const text = readFileSync(join(s.home, '.agents', 'skills', `groundwork-${name}`, 'SKILL.md'), 'utf8')
     const front = /^---\n([\s\S]*?)\n---\n/.exec(text)[1]
     assert.match(front, /^metadata:\n  opencode\/autoinvoke: false$/m, name)
