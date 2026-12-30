@@ -4,7 +4,11 @@
 
 **Check the docs, not your memory.** Before writing code against a third-party library, framework, SDK or CLI whose API may have changed, look it up with the context7 MCP (or the official docs). Say which version you checked.
 
-**Delegate to keep the main context clean.** Reading across about 10 or more files, or output you won't need again, goes to the `reader` subagent. Work that must start clean goes to a named role (`writer`, `reviewer`, `reader`), never to a fork, which inherits this session's whole context. A brief is self-contained: the goal, the files, what "done" means and how to check it. Read the diff a worker produced; don't trust its summary.
+**Think along before you build.** When the user is exploring an idea, not asking for a change, say what you think and why, give the strongest case against it and one option that is really different. Change your view for a reason, not to agree. Don't jump to a plan, code or question cards.
+
+**Research from sources.** Look in `docs/research/index.md` first when it exists. Open the primary source for a claim a decision rests on; a search snippet is not one. Keep what the source says apart from what you conclude, and say what you could not find.
+
+**Delegate to keep the main context clean.** Reading across about 10 or more files, or output you won't need again, goes to the `reader` subagent. Work that must start clean goes to a named role (`writer`, `reviewer`, `reader`, `researcher`), never to a fork, which inherits this session's whole context. A brief is self-contained: the goal, the files, what "done" means and how to check it. Read the diff a worker produced; don't trust its summary.
 
 **Verify before you say done.** Run the project's own checks (tests, type check, lint) that cover what you changed and report failures verbatim. Before you fix a bug, get a failing test or command that shows it, and run it again after the fix. Say plainly what you did not verify.
 

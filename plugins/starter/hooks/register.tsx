@@ -1,15 +1,17 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, RenderChildren, Timer } from 'claude-code'
 
-import type { Agent, Cycle, Lead, Plan } from '../types'
+import type { Agent, Cycle, Lead, Plan, Research } from '../types'
 
 const PANE = 'phase'
 const cycleAtom = atom({ plugin: 'starter', key: 'cycle' } as const, null, { shape: 'cycle-2' })
+const researchAtom = atom({ plugin: 'starter', key: 'research' } as const, null, { shape: 'research-1' })
 const agentsAtom = atom({ plugin: 'starter', key: 'agents' } as const, [], { shape: 'agents-1' })
 const leadAtom = atom({ plugin: 'starter', key: 'lead' } as const, { busy: false }, { shape: 'lead-1' })
 
 const PHASES = ['gather', 'plan', 'plan-review', 'build', 'code-review', 'probe'] as const
 const SHORT = ['gather', 'plan', 'review', 'build', 'review', 'probe']
+const STEPS = ['scope', 'read', 'check', 'answer']
 const EDITS = new Set(['Edit', 'Write', 'MultiEdit'])
 const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 const NONE = 'No cycle running. Start one with /starter:cycle <work>'
@@ -31,9 +33,9 @@ const ROLES: Record<string, string[]> = {
 
 // Model and effort per role for each profile; the userConfig fields `<role>_model` and `<role>_effort` win over it.
 const PROFILES: Record<string, Record<string, [string, string]>> = {
-  max: { reader: ['sonnet', 'medium'], writer: ['sonnet', 'high'], reviewer: ['opus', 'medium'] },
-  balanced: { reader: ['sonnet', 'low'], writer: ['sonnet', 'medium'], reviewer: ['sonnet', 'high'] },
-  light: { reader: ['haiku', 'low'], writer: ['sonnet', 'medium'], reviewer: ['sonnet', 'medium'] },
+  max: { reader: ['sonnet', 'medium'], researcher: ['sonnet', 'high'], writer: ['sonnet', 'high'], reviewer: ['opus', 'medium'] },
+  balanced: { reader: ['sonnet', 'low'], researcher: ['sonnet', 'medium'], writer: ['sonnet', 'medium'], reviewer: ['sonnet', 'high'] },
+  light: { reader: ['haiku', 'low'], researcher: ['sonnet', 'low'], writer: ['sonnet', 'medium'], reviewer: ['sonnet', 'medium'] },
 }
 const MODELS = ['opus', 'sonnet', 'haiku']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -92,9 +94,16 @@ const normal = (path: string) => {
   if (/^\/\/[^/]/.test(slashed)) return `/${joined}`
   return /^[a-z]:/i.test(joined) ? joined.toLowerCase() : joined
 }
-const planFile = (root: string, path: string) => {
+const fileUnder = (root: string, folder: string, path: string) => {
   const file = normal(/^([A-Za-z]:)?[\\/]/.test(path) ? path : `${root}/${path}`)
-  return file.startsWith(`${root}/docs/plans/`) && file.endsWith('.md') ? file : undefined
+  return file.startsWith(`${root}/${folder}/`) && file.endsWith('.md') ? file : undefined
+}
+const planFile = (root: string, path: string) => fileUnder(root, 'docs/plans', path)
+// The topic note a file under docs/research belongs to: cache/ttl.md is a part of cache.md.
+const topicFile = (root: string, path: string) => {
+  const dir = `${root}/docs/research`
+  const file = fileUnder(root, 'docs/research', path)
+  return file && `${dir}/${file.slice(dir.length + 1).split('/')[0]!.replace(/\.md$/, '')}.md`
 }
 
 // The plan file's contract (docs/plans): front matter, the `## Rules` cards, the `## Items` lines and the `## Log` lines. Undefined: not a cycle plan.
@@ -344,9 +353,85 @@ async function adopt($: EngineInterface, root: string, path: string) {
   if (!plan) return
   if (plan.phase === 'done' && open?.path !== path) return
   await update($, cycleAtom, (): Cycle => ({ path, plan }))
+  // The pane shows what was worked on last.
+  plans++
+  await update($, researchAtom, (): Research | null => null)
   if (plan.phase === 'done') return
   await $.store.set(`plan:${root}`, path)
   if (open?.path !== path && !(await isOpen($))) await openPane($, root)
+}
+
+const statusOf = (text: string) => /^\uFEFF?---\r?\n(?:(?!---).*\r?\n)*?status:[ \t]*(\w+)/.exec(text)?.[1]
+const section = (text: string, name: string) => text.split(/^## /m).find(s => s.split(/\r?\n/)[0]!.trim() === name)?.split(/\r?\n/).slice(1).join('\n').trim() ?? ''
+
+// A research note with its parts, `null` when a newer note replaced it, `undefined` when it cannot be read or is no such note.
+async function loadResearch($: EngineInterface, path: string): Promise<Research | null | undefined> {
+  const text = await maybe(() => $.fs.read(path))
+  const status = text === undefined ? undefined : statusOf(text)
+  if (text === undefined || !status) return undefined
+  if (status === 'superseded') return null
+  if (status !== 'draft' && status !== 'read' && status !== 'checked') return undefined
+  const folder = path.slice(0, -3)
+  const dir = path.slice(0, path.lastIndexOf('/'))
+  const links = [...section(text, 'Question').matchAll(/\]\(([^)#?\s]+\.md)\)/g)].map(m => normal(`${dir}/${m[1]}`))
+  const parts = [...new Set(links)].filter(p => p.startsWith(`${folder}/`))
+  const states = await Promise.all(parts.map(async p => {
+    const part = await maybe(() => $.fs.read(p))
+    return part === undefined ? undefined : (statusOf(part) ?? 'draft')
+  }))
+  return {
+    path, topic: folder.slice(dir.length + 1), status, parts: parts.length, partsRead: states.filter(s => s === 'read' || s === 'checked').length,
+    begun: section(text, 'Findings') !== '' || states.some(s => s !== undefined),
+  }
+}
+
+// The notes the pane opened itself for: once per note, so a pane the person closed stays closed.
+const opened = new Set<string>()
+// Reads overlap: one that a newer edit of the same note, or a plan edit, has overtaken is dropped.
+const looks = new Map<string, number>()
+let plans = 0
+
+// A note was edited, or a researcher started on it: it is the research to show. A finished note is only followed when it is
+// on screen already, so a correction in an old one shows nothing. Notes have no author, so none is looked for at start:
+// an unfinished one may be a teammate's. True when the note is on screen now.
+async function adoptResearch($: EngineInterface, root: string, path: string) {
+  const look = (looks.get(path) ?? 0) + 1
+  const plan = plans
+  remember(looks, path, look)
+  const found = await loadResearch($, path)
+  if (looks.get(path) !== look || plans !== plan) return false
+  const open = await read($, researchAtom)
+  if (found === null && open?.path === path) await update($, researchAtom, (): Research | null => null)
+  if (!found || (found.status === 'checked' && open?.path !== path)) return false
+  await update($, researchAtom, (): Research => found)
+  if (!opened.has(path)) {
+    opened.add(path)
+    if (!(await isOpen($))) await openPane($, root)
+  }
+  return true
+}
+
+// Re-reads the note on screen. A checked note is finished when the turn that answers ends: the one that wrote the index, or
+// one that began with the note checked, and not any turn that happens to end meanwhile. The next turn takes it away. A turn
+// also takes away a note that is gone, and one nobody works on while a cycle is open; its next edit brings it back.
+async function refreshResearch($: EngineInterface, turn?: 'start' | 'end') {
+  await quiet(async () => {
+    const open = await read($, researchAtom)
+    if (!open) return
+    const look = looks.get(open.path)
+    const plan = plans
+    const cycle = await read($, cycleAtom)
+    const idle = !(await read($, agentsAtom)).some(a => a.role === 'researcher')
+    const leaves = turn === 'start' && (open.done || (open.status !== 'checked' && idle && cycle && cycle.plan.phase !== 'done'))
+    const found = leaves ? null : ((await loadResearch($, open.path)) ?? (turn === 'start' ? null : undefined))
+    if (found === undefined || looks.get(open.path) !== look || plans !== plan) return
+    await update($, researchAtom, (now): Research | null => {
+      if (now?.path !== open.path) return now
+      if (found?.status !== 'checked') return found
+      const answered = now.answered || turn === 'start'
+      return { ...found, answered, done: now.done || (answered && turn === 'end') }
+    })
+  })
 }
 
 // The main session in three lines: model and effort with the session's age, the context and rate-limit windows, and its tool.
@@ -416,7 +501,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await quiet(async () => void emails.delete(await rootOf($)))
-    await $.command.register({ name: 'phase', description: 'Show the main session and the open cycle: phase, running agent and finished phases' })
+    await $.command.register({ name: 'phase', description: 'Show the main session and the open cycle or research: phase, running agents and finished phases' })
     await quiet(async () => {
       const root = await rootOf($)
       const found = await find($, root)
@@ -461,7 +546,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', async ($, e, next) => {
     // Only the plugin's own roles are rewritten; a resolver failure leaves the call as the lead made it.
-    const role = e.tool === 'Agent' ? /^starter:(reader|writer|reviewer)$/.exec(e.subagent_type ?? '')?.[1] : undefined
+    const role = e.tool === 'Agent' ? /^starter:(reader|researcher|writer|reviewer)$/.exec(e.subagent_type ?? '')?.[1] : undefined
     if (e.tool === 'Agent' && role) {
       try {
         e = { ...e, ...resolveRole(options, role) }
@@ -479,6 +564,12 @@ export const register: Register = (on, options) => {
         const root = await rootOf($)
         const file = planFile(root, edited)
         if (file) await adopt($, root, file)
+        const topic = topicFile(root, edited)
+        if (topic) await adoptResearch($, root, topic)
+        // The lead writes the index when it answers.
+        if (!e.agentId && fileUnder(root, 'docs/research', edited) === `${root}/docs/research/index.md`) {
+          await update($, researchAtom, (r): Research | null => (r?.status === 'checked' ? { ...r, answered: true } : r))
+        }
       })
     }
 
@@ -486,7 +577,10 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) await reload($, false)
+    if (!e.agentId) {
+      await reload($, false)
+      await refreshResearch($, 'start')
+    }
 
     return next(e)
   })
@@ -518,6 +612,17 @@ export const register: Register = (on, options) => {
     const without = (list: Agent[]) => list.filter(a => a.id !== id)
     const row: Agent = { id, agentId: resumed, role: e.subagentType.replace(/^starter:/, ''), model: e.model ?? '…', effort, startedAt }
     await quiet(() => update($, agentsAtom, list => [...without(list), row].slice(-MAX_AGENTS)))
+
+    // The lead names the note in the brief: a research that is resumed shows before its first edit.
+    if (e.subagentType === 'starter:researcher') {
+      await quiet(async () => {
+        const root = await rootOf($)
+        const named = [...e.prompt.matchAll(/docs[\\/]+research[\\/]+[^\s`"'()<>]{1,200}?\.md/gi)].map(m => topicFile(root, m[0]))
+        for (const topic of [...new Set(named)].slice(0, 5)) {
+          if (topic && (await adoptResearch($, root, topic))) break
+        }
+      })
+    }
 
     try {
       await quiet(() => sync($))
@@ -552,10 +657,12 @@ export const register: Register = (on, options) => {
         else if (pending) remember(ended, id, true)
         await sync($)
       })
+      await refreshResearch($)
     }
     const out = await next(e)
     if (!id) {
       await refresh($)
+      await refreshResearch($, 'end')
       await lead($, l => ({ ...l, busy: false, tool: undefined, target: undefined }))
     }
 
@@ -567,10 +674,11 @@ export const register: Register = (on, options) => {
     const none = <Text dimColor>{NONE}</Text>
     try {
       const open = await read($, cycleAtom)
+      const research = await read($, researchAtom)
       const now = await $.clock.now()
       const width = e.props.bodyColumns ?? 40
       const main = await leadBlock($, now, width, Box, Text)
-      if (!open) {
+      if (!open && !research) {
         return main ? (
           <Box flexDirection="column" gap={1}>
             {main}
@@ -582,12 +690,23 @@ export const register: Register = (on, options) => {
           none
         )
       }
-      const { plan } = open
       const agents = await read($, agentsAtom)
+      const researchers = agents.filter(a => a.role === 'researcher')
+      const plan = research ? undefined : open?.plan
 
-      const done = plan.phase === 'done'
-      const at = done ? 5 : PHASES.findIndex(p => p === plan.phase)
-      const filled = done ? 6 : at
+      // What the two flows differ in; everything below draws either.
+      const short = research ? STEPS : SHORT
+      const long = research ? STEPS : PHASES.map(words)
+      const count = short.length
+      const done = research ? research.done === true : plan!.phase === 'done'
+      const step = () => {
+        if (!research) return PHASES.findIndex(p => p === plan!.phase)
+        if (research.status !== 'draft') return research.status === 'read' ? 2 : 3
+        if (research.parts > 0 && research.partsRead === research.parts) return 2
+        return research.begun || researchers.length > 0 ? 1 : 0
+      }
+      const at = done ? count - 1 : step()
+      const filled = done ? count : at
       const state = (i: number) => (i < filled ? 'done' : i === at && !done ? 'run' : 'next')
       const color = { done: 'success', run: 'claude', next: undefined } as const
 
@@ -603,25 +722,25 @@ export const register: Register = (on, options) => {
 
       const head = (
         <Box gap={2}>
-          {grow(<Text weight="bold" wrap="truncate-end">{plan.cycle}</Text>)}
-          {keep(<Text dimColor tabular>{`${done ? 6 : at + 1}/6`}</Text>)}
+          {grow(<Text weight="bold" wrap="truncate-end">{research ? research.topic : plan!.cycle}</Text>)}
+          {keep(<Text dimColor tabular>{`${at + 1}/${count}`}</Text>)}
         </Box>
       )
 
-      // Six stations on one line; the rule between them is sized from the pane's width, 1 column of which is padding.
-      const seg = Math.max(0, Math.min(8, Math.floor((width - 9) / 5)))
-      const cols = SHORT.map((_, i) => SOLID + i * (seg + 1))
-      const lens = SHORT.map(s => s.length)
+      // The stations on one line; the rule between them is sized from the pane's width, 1 column of which is padding.
+      const seg = Math.max(0, Math.min(8, Math.floor((width - SOLID - 1 - count) / (count - 1))))
+      const cols = short.map((_, i) => SOLID + i * (seg + 1))
+      const lens = short.map(s => s.length)
       const labelAt = (() => {
         const s = cols.map((c, i) => c - Math.floor(lens[i]! / 2))
         s[0] = Math.max(0, s[0]!)
-        for (let i = 1; i < 6; i++) s[i] = Math.max(s[i]!, s[i - 1]! + lens[i - 1]! + 1)
-        s[5] = Math.min(s[5]!, width - 1 - lens[5]!)
-        for (let i = 4; i >= 0; i--) s[i] = Math.min(s[i]!, s[i + 1]! - 1 - lens[i]!)
+        for (let i = 1; i < count; i++) s[i] = Math.max(s[i]!, s[i - 1]! + lens[i - 1]! + 1)
+        s[count - 1] = Math.min(s[count - 1]!, width - 1 - lens[count - 1]!)
+        for (let i = count - 2; i >= 0; i--) s[i] = Math.min(s[i]!, s[i + 1]! - 1 - lens[i]!)
         return s[0]! >= 0 ? s : undefined
       })()
       const line = [piece('━'.repeat(SOLID), state(0))]
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < count; i++) {
         if (i > 0) line.push(state(i) === 'next' ? piece('╌'.repeat(seg), 'next') : piece('━'.repeat(seg), 'done'))
         line.push(piece(state(i) === 'done' ? '●' : state(i) === 'run' ? '◉' : '○', state(i)))
       }
@@ -630,7 +749,7 @@ export const register: Register = (on, options) => {
         let end = 0
         labels = (
           <Box>
-            {SHORT.map((name, i) => {
+            {short.map((name, i) => {
               const pad = labelAt[i]! - end
               end = labelAt[i]! + lens[i]!
               const text = state(i) === 'run' ? <Text weight="bold">{name}</Text> : <Text dimColor>{name}</Text>
@@ -639,9 +758,9 @@ export const register: Register = (on, options) => {
           </Box>
         )
       } else {
-        // Too narrow for the six labels: the running phase's name alone, under its station.
-        const name = done ? 'done' : words(plan.phase)
-        const start = Math.max(0, Math.min(cols[Math.min(at, 5)]! - Math.floor(name.length / 2), width - 1 - name.length))
+        // Too narrow for the labels: the running phase's name alone, under its station.
+        const name = done ? 'done' : long[at]!
+        const start = Math.max(0, Math.min(cols[at]! - Math.floor(name.length / 2), width - 1 - name.length))
         labels = (
           <Box paddingLeft={start}>
             <Text weight="bold">{name}</Text>
@@ -668,13 +787,15 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
       )
-      const agent = [...agents].reverse().find(a => ROLES[plan.phase]?.includes(a.role))
-      const live = agent && !done && !plan.waiting
-      const title = (done ? 'Done' : words(plan.phase)).replace(/^./, c => c.toUpperCase())
-      const counts = `${plan.ticked}/${plan.items}`
+      // A cycle shows the newest agent of the phase's roles; a research every researcher, they work side by side.
+      const newest = plan && [...agents].reverse().find(a => ROLES[plan.phase]?.includes(a.role))
+      const crew = done || plan?.waiting ? [] : research ? researchers : newest ? [newest] : []
+      const title = (done ? 'Done' : long[at]!).replace(/^./, c => c.toUpperCase())
+      const { ticked, items } = plan ?? { ticked: 0, items: 0 }
+      const counts = `${ticked}/${items}`
       // The bar takes what the rail, the word `checks`, the count and the gaps leave, up to BAR cells.
       const cells = Math.max(4, Math.min(BAR, width - 11 - counts.length))
-      const filledBar = plan.items > 0 ? Math.round((plan.ticked / plan.items) * cells) : 0
+      const filledBar = items > 0 ? Math.round((ticked / items) * cells) : 0
       const checks = (
         <Box gap={1}>
           {keep(<Text dimColor>checks</Text>)}
@@ -688,23 +809,27 @@ export const register: Register = (on, options) => {
       const body: RenderChildren[] = [
         <Box justifyContent="space-between" gap={2}>
           {keep(<Text weight="bold">{title}</Text>)}
-          {live ? keep(<Text dimColor tabular>{clock(now - agent.startedAt)}</Text>) : undefined}
+          {crew.length ? keep(<Text dimColor tabular>{clock(now - Math.min(...crew.map(a => a.startedAt)))}</Text>) : undefined}
         </Box>,
       ]
-      if (done) body.push(<Text dimColor>the cycle is done</Text>)
-      else if (plan.waiting) body.push(<Text color="warning">waiting for you</Text>)
-      else if (live) {
+      if (done) body.push(<Text dimColor wrap="truncate-end">{research ? `docs/research/${research.topic}.md` : 'the cycle is done'}</Text>)
+      else if (plan?.waiting) body.push(<Text color="warning">waiting for you</Text>)
+      else if (crew.length) {
+        const agent = crew.at(-1)!
         body.push(<Text dimColor wrap="truncate-end">{[agent.role, family(agent.model), agent.effort].filter(Boolean).join(' · ')}</Text>)
-        body.push(
-          <Box gap={1}>
-            {keep(<Text color="claude" mono>{SPIN[Math.floor(now / 250) % SPIN.length]}</Text>)}
-            {keep(<Text>{agent.tool ?? 'starting'}</Text>)}
-            {agent.tool && agent.target ? grow(<Text dimColor wrap="truncate-end">{agent.target}</Text>) : undefined}
-          </Box>,
-        )
+        for (const { tool, target } of crew) {
+          body.push(
+            <Box gap={1}>
+              {keep(<Text color="claude" mono>{SPIN[Math.floor(now / 250) % SPIN.length]}</Text>)}
+              {keep(<Text>{tool ?? 'starting'}</Text>)}
+              {tool && target ? grow(<Text dimColor wrap="truncate-end">{target}</Text>) : undefined}
+            </Box>,
+          )
+        }
       }
-      body.push(checks)
-      const rules = plan.rules ?? []
+      if (plan) body.push(checks)
+      else if (research?.parts) body.push(<Text dimColor tabular>{`parts ${research.partsRead}/${research.parts}`}</Text>)
+      const rules = plan?.rules ?? []
       if (rules.length) {
         const open = rules.filter(r => !r.tested).map(r => r.id)
         body.push(
@@ -722,8 +847,9 @@ export const register: Register = (on, options) => {
 
       // Finished phases, newest first, with the evidence the lead logged for them; any other log line as it is.
       const isPhase = (key: string) => PHASES.some(p => p === key)
-      const label = Math.max(0, ...plan.log.filter(l => isPhase(l.key)).map(l => words(l.key).length))
-      const finished = [...plan.log].reverse().map(l =>
+      const log = plan?.log ?? []
+      const label = Math.max(0, ...log.filter(l => isPhase(l.key)).map(l => words(l.key).length))
+      const finished = [...log].reverse().map(l =>
         isPhase(l.key) ? (
           <Box paddingLeft={1} gap={1}>
             {keep(<Text color="success">✓</Text>)}
@@ -738,7 +864,7 @@ export const register: Register = (on, options) => {
           </Box>
         ),
       )
-      const next = done ? [] : PHASES.slice(at + 1).map(words)
+      const next = done ? [] : long.slice(at + 1)
 
       return (
         <Box flexDirection="column" gap={1}>

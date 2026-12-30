@@ -16,6 +16,20 @@ export type Plan = {
 // The open plan: its normalised path and the last good parse of it.
 export type Cycle = { path: string; plan: Plan }
 
+// The research this session works on (docs/research/<topic>.md): `begun` when it holds findings or a part file, `parts` the
+// parts its question lists and how many are read, `answered` once the
+// lead answers from the checked note, `done` when that turn has ended.
+export type Research = {
+  path: string
+  topic: string
+  status: 'draft' | 'read' | 'checked'
+  begun: boolean
+  parts: number
+  partsRead: number
+  answered?: boolean
+  done?: boolean
+}
+
 // A subagent that is running now.
 export type Agent = {
   id: string
@@ -33,6 +47,6 @@ export type Lead = { busy: boolean; model?: string; effort?: string; tool?: stri
 
 declare module 'claude-code' {
   interface PluginState {
-    starter: { cycle: Shaped<Cycle | null>; agents: Shaped<Agent[]>; lead: Shaped<Lead> }
+    starter: { cycle: Shaped<Cycle | null>; research: Shaped<Research | null>; agents: Shaped<Agent[]>; lead: Shaped<Lead> }
   }
 }
