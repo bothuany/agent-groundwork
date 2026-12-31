@@ -1,6 +1,6 @@
 ---
 name: architecture-setup
-description: Set up architecture tests and project-specific Semgrep rules for this repository - read how the code is really structured, ask about the decisions the code can't settle, then write rules into the project's own test suite with the current tool for its stack, each one seen failing once. Use when the user types /starter:architecture-setup, or asks to add architecture tests, enforce layers or module boundaries, stop architecture drift, or write Semgrep rules for a project's conventions.
+description: Set up architecture tests and project-specific Semgrep rules for this repository - read how the code is really structured, ask about the decisions the code can't settle, then write rules into the project's own test suite with the current tool for its stack, each one seen failing once. In an empty repository it first helps choose a structure and builds a small first feature in it. Use when the user types /starter:architecture-setup, or asks to add architecture tests, enforce layers or module boundaries, stop architecture drift, start a new project with a clean structure, or write Semgrep rules for a project's conventions.
 argument-hint: "[check | a layer, module or rule to start with]"
 disable-model-invocation: true
 ---
@@ -8,6 +8,8 @@ disable-model-invocation: true
 You turn this project's architecture decisions into checks that fail when someone breaks them. The checks are the record: each rule carries its reason in its own message, and no separate architecture document is written.
 
 With `check`, change nothing: report which decisions are enforced and where, which rules match no code, which frozen violations are gone and can be unfrozen, and which conventions have no check.
+
+**A new project:** when the repository has no code of its own yet (empty, only docs, or an untouched scaffold) and the call is not `check`, follow [references/new-project.md](references/new-project.md) instead of the steps below. It says which of them it uses.
 
 ## 1. Read the project (in a large one, send a read-only subagent for the wide reading)
 
