@@ -79,12 +79,13 @@ module.exports = {
 ```
 
 Traps:
-- Without `tsConfig`, path aliases are not resolved; without `tsPreCompilationDeps`, type-only imports are invisible.
-- A path that matches nothing passes silently.
-- It needs a supported TypeScript version (7.0.x is not one); check its `supportedTranspilers`.
+- Without `tsConfig`, path aliases are not resolved, and a violation through one passes. Name the file that holds `paths`: in a Vite app that is `tsconfig.app.json`, because `tsconfig.json` only lists references; without `tsPreCompilationDeps`, type-only imports are invisible.
+- A path that matches nothing passes silently, so a renamed folder switches its rule off. Next to the test that runs it, assert that each folder the rules name exists.
+- It needs a supported TypeScript version: 18.9 reads 7.1 but not 7.0. `depcruise --info` shows what it accepts and what it found.
+- A Node built-in resolves to its bare name (`node:fs` is `fs`), except one that only exists with the prefix (`node:sqlite`). A package resolves to its path (`(^|/)node_modules/hono/`).
 - The `err` reporter prints the rule name; `err-long` prints the `comment` too, which is where the reason lives.
 - Freeze: `depcruise src --baseline`, then run with `--ignore-known`; shrink with `--baseline --baseline-mode shrink-only`, because plain `--baseline` also freezes new violations. A stale entry only warns. ESLint-based tools use `eslint --suppress-all` and `--prune-suppressions`.
-- To run it with the tests, spawn it from one test: `spawnSync(process.execPath, ['node_modules/dependency-cruiser/bin/dependency-cruiser.mjs', 'src', '--ignore-known', '--output-type', 'err-long'])`, and expect status 0 with the output as the message.
+- To run it with the tests, spawn it from one test: `spawnSync(process.execPath, ['node_modules/dependency-cruiser/bin/dependency-cruiser.mjs', 'src', '--ignore-known', '--output-type', 'err-long'])`, and expect status 0 with the output as the message. Leave `--ignore-known` out while nothing is frozen: without a baseline file it exits 1.
 
 ## Python
 
@@ -115,6 +116,7 @@ Traps:
 - 2.18 renamed `ignore_imports` to `ignored_imports`; use the name the installed version documents.
 - `layers` lets a layer skip the one below it. "Handlers never touch repositories directly" needs a `forbidden` contract, with `allow_indirect_imports = true` so the legal path through services stays legal.
 - `ignored_imports` is the frozen list; a stale entry fails by default, so it can only shrink. `allowed_imports` is for intended exceptions.
+- `forbidden` holds only the packages it names, so `fastapi` alone lets `starlette` through. `independence` follows import chains: an upward import in a shared layer can break it too.
 - `exhaustive` needs `containers`. `exclude_type_checking_imports` is opt-in. External packages need `include_external_packages = true`.
 - `broken_contract_guidance` (2.18) is printed under a broken contract; on an older version put the reason in the contract name.
 - Without `no_cache=True` it writes `.import_linter_cache/` into the repository. It finds its config in the working directory, so change to the repository root in the test (`monkeypatch.chdir`).
