@@ -1006,6 +1006,46 @@ test('the open flag is per project root, needs a loaded cycle, and the old globa
   expect(w.panes).toEqual([])
 })
 
+// Insilode draws the plan over the terminal itself and marks its sessions: there the pane waits for `/phase`.
+for (const inside of [false, true]) {
+  const inIde = (on: On) => on('env.get', (_, e) => ({ value: inside && e.name === 'INSILODE_SESSION' ? 's-1' : undefined }))
+  const where = inside ? "in Insilode's sessions" : 'anywhere else'
+
+  test(`${where} a first plan edit ${inside ? 'leaves the pane shut' : 'opens the pane'}, and is remembered the same`, async ($, on) => {
+    inIde(on)
+    const w = world(on)
+    w.files.clear()
+    await start($, w.time)
+    w.files.set(PLAN, planText())
+    await $.tool.call(edit(PLAN_EDIT))
+    expect(w.panes).toEqual(inside ? [] : ['phase'])
+    expect([w.store.get(KEY), w.store.get('open:c:/work/proj')]).toEqual([PLAN, true])
+  })
+
+  test(`${where} a later session ${inside ? 'leaves the pane shut' : 'opens it again'}, and /phase opens and closes it`, async ($, on) => {
+    inIde(on)
+    const w = world(on, { [KEY]: PLAN, 'open:c:/work/proj': true })
+    await start($, w.time)
+    expect(w.panes).toEqual(inside ? [] : ['phase'])
+    expect(w.store.get('open:c:/work/proj')).toBe(true)
+    if (!inside) await $.command.run({ ...COMMAND, args: '' })
+    expect((await $.command.run({ ...COMMAND, args: '' })).text).toBe('Phase pane opened.')
+    expect(w.panes).toEqual(['phase'])
+    expect((await $.command.run({ ...COMMAND, args: '' })).text).toBe('Phase pane closed.')
+    expect(w.panes).toEqual([])
+  })
+
+  test(`${where} a research note opens the pane`, async ($, on) => {
+    inIde(on)
+    const w = world(on)
+    w.files.clear()
+    await start($, w.time)
+    w.files.set('c:/work/proj/docs/research/cache.md', '---\nstatus: draft\n---\n# Cache\n\n## Question\n\nWhich?\n')
+    await $.tool.call(edit(win('docs/research/cache.md')))
+    expect(w.panes).toEqual(['phase'])
+  })
+}
+
 const USAGE = {
   startedAt: 1000 - (2 * 60 + 14) * 60_000,
   context: { tokens: 124_000, window: 200_000, percent: 62 },
