@@ -338,6 +338,9 @@ async function reload($: EngineInterface, full: boolean) {
   })
 }
 
+// The Insilode IDE marks the sessions it starts and draws their plan itself, so there a cycle does not open the pane.
+const planShown = async ($: EngineInterface) => Boolean(await maybe(() => $.env.get('INSILODE_SESSION')))
+
 async function openPane($: EngineInterface, root: string) {
   await $.store.set(`open:${root}`, true)
   await $.ui.open({ id: PANE, title: 'Phase' })
@@ -358,7 +361,10 @@ async function adopt($: EngineInterface, root: string, path: string) {
   await update($, researchAtom, (): Research | null => null)
   if (plan.phase === 'done') return
   await $.store.set(`plan:${root}`, path)
-  if (open?.path !== path && !(await isOpen($))) await openPane($, root)
+  if (open?.path === path || (await isOpen($))) return
+  // The flag is kept either way: a later session elsewhere opens the pane as ever.
+  if (await planShown($)) await $.store.set(`open:${root}`, true)
+  else await openPane($, root)
 }
 
 const statusOf = (text: string) => /^\uFEFF?---\r?\n(?:(?!---).*\r?\n)*?status:[ \t]*(\w+)/.exec(text)?.[1]
@@ -512,7 +518,7 @@ export const register: Register = (on, options) => {
         await $.store.delete('open')
         if (legacy && found) await $.store.set(`open:${root}`, true)
       }
-      if (found && (await $.store.get(`open:${root}`))) void $.ui.open({ id: PANE, title: 'Phase' }).then(() => sync($)).catch(() => undefined)
+      if (found && (await $.store.get(`open:${root}`)) && !(await planShown($))) void $.ui.open({ id: PANE, title: 'Phase' }).then(() => sync($)).catch(() => undefined)
     })
 
     return next(e)
